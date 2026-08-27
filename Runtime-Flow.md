@@ -1,13 +1,18 @@
-# Runtime flow
+# ⏱️ Runtime flow
 
-The license secret is used once to activate. All later requests use the server-issued session token.
+> [!IMPORTANT]
+> The license secret is used **once**, to activate. Every later request uses the server-issued session token.
+
+---
+
+## 🔁 The sequence
 
 ```mermaid
 sequenceDiagram
-    participant App as Licensed application
-    participant API as Keyzori server
-    participant DB as PostgreSQL
-    participant Redis
+    participant App as 💻 Licensed application
+    participant API as 🔑 Keyzori server
+    participant DB as 🐘 PostgreSQL
+    participant Redis as ⚡ Redis
 
     App->>API: POST /v1/activate (licenseKey, deviceId)
     API->>DB: Load license, status, allowlists, registrations
@@ -32,10 +37,43 @@ sequenceDiagram
     API->>Redis: Remove bound session
 ```
 
-## Validation order
+---
 
-Activation validates the secret, effective status, allowlists, trial start, registration limits, and concurrency before returning a token. Heartbeat and usage first resolve the token and its IP/device binding, then reload the license so type changes, expiry, revocation, and allowlist edits apply immediately.
+## ✅ Validation order
 
-Heartbeat never consumes a meter. A usage report is accepted only for a `metered` license and performs its idempotency check, balance check, debit, and ledger write atomically.
+### On activation
 
-Runtime attempts and outcomes are recorded around the licensing decision. Telemetry persistence failures are isolated from successful license operations. General activity responses omit exact IP and device identifiers; those values are available only in the protected per-license access view.
+Activation validates, in order:
+
+1. 🔑 the secret
+2. 🚦 effective status
+3. 📋 allowlists
+4. ⏳ trial start
+5. 🖥️ registration limits
+6. 👥 concurrency
+
+…and only then returns a token.
+
+### On heartbeat and usage
+
+Heartbeat and usage first **resolve the token** and its IP/device binding, then **reload the license** — so type changes, expiry, revocation, and allowlist edits apply immediately.
+
+> [!NOTE]
+> **Heartbeat never consumes a meter.** A usage report is accepted only for a `metered` license, and performs its idempotency check, balance check, debit, and ledger write atomically.
+
+---
+
+## 📡 Telemetry around the decision
+
+| Property | Behavior |
+| :-- | :-- |
+| Recording point | Runtime attempts and outcomes are recorded around the licensing decision. |
+| Failure isolation | Telemetry persistence failures are isolated from successful license operations. |
+| General activity responses | Omit exact IP and device identifiers. |
+| Exact identifiers | Available **only** in the protected per-license access view. |
+
+---
+
+## ➡️ Related
+
+[Licensing model](Licensing-Model) · [API reference](API-Reference) · [SDK reference](SDK-Reference) · [Architecture](Architecture)

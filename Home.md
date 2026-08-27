@@ -1,29 +1,124 @@
-# Keyzori documentation
+<div align="center">
 
-Keyzori is a self-hosted license server for software products. Instance operators manage it through the authenticated admin API or local CLI; licensed product users receive no operator access.
+<img width="800" alt="Keyzori" src="https://raw.githubusercontent.com/lilsnibbi/Keyzori/main/.github/assets/banner.png" />
 
-## Guides
+# Keyzori Documentation
 
-| Topic | Guide |
-| --- | --- |
-| Install or deploy | [Deployment](Deployment) |
-| Configure server and Stripe | [Configuration](Configuration) |
-| Understand the four types and limits | [Licensing model](Licensing-Model) |
-| Integrate an application | [SDK reference](SDK-Reference) |
-| Call HTTP directly | [API reference](API-Reference) |
-| Administer from the container | [CLI reference](CLI-Reference) |
-| Follow activation and session behavior | [Runtime flow](Runtime-Flow) |
-| Understand operator and product lifecycle | [Product flow](Product-Flow) |
-| Understand components and storage | [Architecture](Architecture) |
-| Operate and monitor production | [Operations](Operations) |
-| Diagnose common failures | [Troubleshooting](Troubleshooting) |
+**A self-hosted license server for software products.**
 
-## Core vocabulary
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)](https://github.com/lilsnibbi/Keyzori/blob/main/LICENSE)
+[![Bun](https://img.shields.io/badge/Bun-1.3.14%2B-000000?style=flat-square&logo=bun&logoColor=white)](https://bun.sh)
+[![Image](https://img.shields.io/badge/ghcr.io-keyzori-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/lilsnibbi/Keyzori/pkgs/container/keyzori)
+[![Repository](https://img.shields.io/badge/GitHub-Keyzori-181717?style=flat-square&logo=github)](https://github.com/lilsnibbi/Keyzori)
 
-- A `Customer` is an operator-managed record that owns licenses.
-- A `License` contains type policy, limits, access rules, and client-visible `metadata`.
-- The full `licenseKey` is a secret shown only after creation or rotation; later views use `keyPrefix`.
-- A `deviceId` is the stable, hashed application/device identity used for registration and session binding.
-- A named meter records explicit, idempotent usage for a `metered` license.
+[Quick start](https://github.com/lilsnibbi/Keyzori#quick-start) · [Deployment](Deployment) · [SDK](SDK-Reference) · [HTTP API](API-Reference) · [CLI](CLI-Reference)
 
-Start with the repository [quick start](https://github.com/lilsnibbi/Keyzori#quick-start), then use `keyzori admin` or the authenticated `/admin/*` API to create the first customer and license.
+</div>
+
+---
+
+Keyzori separates two audiences and never blurs them.
+
+| | Instance operator | Licensed product user |
+| :-- | :-- | :-- |
+| **Who** | You, running the server | Your customer, running your app |
+| **Interface** | Admin API + `keyzori admin` CLI | Nothing — the SDK works invisibly |
+| **Holds** | `X-Admin-Key`, all license data | One license secret, provisioned by you |
+
+> [!IMPORTANT]
+> There is no end-user portal, no self-serve key view, and no Checkout flow. Operators provision secrets out of band.
+
+---
+
+## 🚀 Start here
+
+Pick the path that matches what you are doing right now.
+
+<table>
+<tr>
+<td width="33%" valign="top">
+
+### 🛠️ I'm deploying it
+
+1. [Deployment](Deployment)
+2. [Configuration](Configuration)
+3. [Operations](Operations)
+
+</td>
+<td width="33%" valign="top">
+
+### 🔌 I'm integrating an app
+
+1. [SDK reference](SDK-Reference)
+2. [Runtime flow](Runtime-Flow)
+3. [API reference](API-Reference)
+
+</td>
+<td width="33%" valign="top">
+
+### 🧭 I'm learning the model
+
+1. [Licensing model](Licensing-Model)
+2. [Product flow](Product-Flow)
+3. [Architecture](Architecture)
+
+</td>
+</tr>
+</table>
+
+---
+
+## 📚 All guides
+
+| | Guide | What it covers |
+| :--: | :-- | :-- |
+| 💻 | **[Deployment](Deployment)** | Compose, standalone container, reverse proxy, releases, native binary |
+| ⚙️ | **[Configuration](Configuration)** | Every `KEYZORI_` variable, with defaults and accepted ranges |
+| 🔑 | **[Licensing model](Licensing-Model)** | The four types, effective status, limits, allowlists, meters |
+| 🔄 | **[Product flow](Product-Flow)** | Operator setup, application runtime, operator feedback loop |
+| ⏱️ | **[Runtime flow](Runtime-Flow)** | Activation, session binding, heartbeat, validation order |
+| 🏗️ | **[Architecture](Architecture)** | One binary, three entrypoints, layer boundaries, storage |
+| 🔧 | **[SDK reference](SDK-Reference)** | `keyzori` npm package — config, methods, events, errors |
+| 🌐 | **[API reference](API-Reference)** | Every HTTP route, request/response shape, and error code |
+| 💾 | **[CLI reference](CLI-Reference)** | `keyzori admin` commands for customers, licenses, access, meters |
+| 📊 | **[Operations](Operations)** | Monitoring, backup/restore, secret rotation, incident playbooks |
+| 🩺 | **[Troubleshooting](Troubleshooting)** | Symptom-first fixes for startup, licensing, Stripe, migrations |
+
+---
+
+## 🗝️ Core vocabulary
+
+| Term | Meaning |
+| :-- | :-- |
+| **`Customer`** | An operator-managed record that owns licenses. |
+| **`License`** | Type policy, limits, access rules, and client-visible `metadata`. |
+| **`licenseKey`** | The full secret. Shown **once**, after creation or rotation. Later views use `keyPrefix`. |
+| **`deviceId`** | Stable, hashed application/device identity used for registration and session binding. |
+| **Meter** | A named integer balance that records explicit, idempotent usage on a `metered` license. |
+| **Session** | An opaque, server-issued token bound to activation IP + `deviceId`, refreshed by heartbeat. |
+
+---
+
+## 🔒 The one invariant to remember
+
+```mermaid
+flowchart LR
+    K["🔑 licenseKey<br/><i>sent once</i>"] -->|POST /v1/activate| S["🎟️ sessionToken<br/><i>bound to IP + deviceId</i>"]
+    S -->|heartbeat| S
+    S -->|usage| S
+    S -->|deactivate| X["✔️ released"]
+
+    style K fill:#fff3cd,stroke:#d39e00,color:#000
+    style S fill:#d1ecf1,stroke:#0c5460,color:#000
+    style X fill:#d4edda,stroke:#155724,color:#000
+```
+
+The license secret is used **once**, to activate. Everything afterwards uses the session token. Keys are stored hashed — a lost secret is rotated, never recovered.
+
+---
+
+<div align="center">
+
+**Next:** [Deployment](Deployment) → [Configuration](Configuration) → create your first customer with the [CLI](CLI-Reference)
+
+</div>
