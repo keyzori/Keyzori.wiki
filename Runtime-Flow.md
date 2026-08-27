@@ -1,7 +1,7 @@
 # ⏱️ Runtime flow
 
 > [!IMPORTANT]
-> The license secret is sent **only** to activate. Every later request in that session uses the server-issued session token — but the secret itself is durable and is sent again on each new activation.
+> The license key is sent only to activate. Everything after that uses the session token the server hands back.
 
 ---
 
@@ -9,84 +9,78 @@
 
 ```mermaid
 sequenceDiagram
-    participant App as 💻 Licensed application
-    participant API as 🔑 Keyzori server
+    participant App as 💻 Your app
+    participant API as 🔑 Keyzori
     participant DB as 🐘 PostgreSQL
     participant Redis as ⚡ Redis
 
     App->>API: POST /v1/activate (licenseKey, deviceId)
     API->>DB: Load license, status, allowlists, registrations
-    API->>DB: Serialize registration; compare-and-set trial start
-    API->>Redis: Admit bound session within maxSessions
+    API->>DB: Take a device slot; start the trial if unstarted
+    API->>Redis: Open a session within maxSessions
     API-->>App: sessionToken, TTL, licenseType, metadata
 
-    loop Before session TTL expires
+    loop Before the TTL runs out
         App->>API: POST /v1/heartbeat (sessionToken, deviceId)
-        API->>Redis: Resolve and refresh bound session
-        API->>DB: Re-check current license policy
+        API->>Redis: Check the binding, reset the TTL
+        API->>DB: Re-read the license
         API-->>App: TTL, licenseType, metadata
     end
 
-    opt Application reports metered work
+    opt Reporting metered work
         App->>API: POST /v1/usage (sessionToken, meter, units, eventId)
-        API->>DB: Atomic idempotent debit and ledger insert
+        API->>DB: Debit and write the ledger, in one transaction
         API-->>App: remaining balance
     end
 
     App->>API: POST /v1/deactivate (sessionToken, deviceId)
-    API->>Redis: Remove bound session
+    API->>Redis: Drop the session
 ```
 
 ---
 
-## 🔂 Re-activation
+## 🔂 Activating again
 
-Activating is not a one-time event. An application activates again whenever it launches, runs on an additional device, or loses its session to a TTL lapse, an operator termination, a revoke, or a key rotation.
+Activation is not one-time. Your app activates again whenever it launches, runs on another device, or loses its session to a timeout, an operator, a revoke, or a key rotation.
 
-| | What happens on a repeat activation |
+| | On a repeat activation |
 | :-- | :-- |
-| **Session token** | A **new** token is minted every time. The server never hands back an existing session. |
-| **`maxSessions`** | Each live session counts. At the cap, activation fails with `CONCURRENT_SESSION_LIMIT` rather than reusing a token. |
-| **`maxIps` / `maxDevices`** | Not re-consumed. An already-registered `(ip, deviceId)` pair takes no additional slot. |
-| **Trial start** | Compare-and-set on first activation only — re-activating never restarts the clock. |
+| **Session token** | A new one, every time. The server never returns an existing session. |
+| **`maxSessions`** | Each live session counts. At the cap you get `CONCURRENT_SESSION_LIMIT`. |
+| **`maxIps` / `maxDevices`** | Not taken again. A known `(ip, deviceId)` pair reuses its slot. |
+| **Trial start** | Set once, on the first activation. Re-activating never restarts it. |
 
 > [!TIP]
-> The SDK guards this for you: `activate()` returns the cached result while the client is already active, without contacting the server. Repeat sessions are something you opt into by constructing another client, not something a normal integration does by accident.
+> The SDK handles this. `activate()` returns the cached result while the client is already active, so a normal integration never opens extra sessions by accident.
 
 ---
 
-## ✅ Validation order
+## ✅ What gets checked
 
-### On activation
+**On activation**, in order:
 
-Activation validates, in order:
-
-1. 🔑 the secret
-2. 🚦 effective status
+1. 🔑 the key
+2. 🚦 status
 3. 📋 allowlists
 4. ⏳ trial start
-5. 🖥️ registration limits
-6. 👥 concurrency
+5. 🖥️ device and IP slots
+6. 👥 session count
 
-…and only then returns a token.
-
-### On heartbeat and usage
-
-Heartbeat and usage first **resolve the token** and its IP/device binding, then **reload the license** — so type changes, expiry, revocation, and allowlist edits apply immediately.
+**On heartbeat and usage**: the server checks the token and its IP/device binding, then re-reads the license. Type changes, expiry, revocation, and allowlist edits apply straight away.
 
 > [!NOTE]
-> **Heartbeat never consumes a meter.** A usage report is accepted only for a `metered` license, and performs its idempotency check, balance check, debit, and ledger write atomically.
+> Heartbeat never spends a meter. Usage works only on a `metered` license, and its idempotency check, balance check, debit, and ledger write all happen in one transaction.
 
 ---
 
-## 📡 Telemetry around the decision
+## 📡 What gets recorded
 
-| Property | Behavior |
+| | Behavior |
 | :-- | :-- |
-| Recording point | Runtime attempts and outcomes are recorded around the licensing decision. |
-| Failure isolation | Telemetry persistence failures are isolated from successful license operations. |
-| General activity responses | Omit exact IP and device identifiers. |
-| Exact identifiers | Available **only** in the protected per-license access view. |
+| When | Attempts and outcomes are recorded around the licensing decision. |
+| On failure | A telemetry write that fails never fails the license request. |
+| Activity feeds | No exact IPs or device IDs. |
+| Exact values | Only in the protected per-license access view. |
 
 ---
 

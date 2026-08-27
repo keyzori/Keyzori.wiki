@@ -4,30 +4,30 @@
 [![ESM](https://img.shields.io/badge/module-ESM-f7df1e?style=flat-square&logo=javascript&logoColor=black)](https://nodejs.org/api/esm.html)
 [![Types](https://img.shields.io/badge/types-included-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 
-`keyzori` integrates trusted **Bun or Node.js desktop/server applications** with a Keyzori instance.
+`keyzori` connects a Bun or Node.js desktop or server app to your Keyzori instance.
 
 > [!IMPORTANT]
-> This is **not a browser SDK**. The license secret must remain private, and device identification uses operating-system APIs. Licensed product users do not need operator API or CLI access.
+> This is not a browser SDK. The license key has to stay private, and device identification uses OS APIs.
 
 ---
 
 ## 📋 Requirements
 
-| Requirement | Detail |
+| | |
 | :-- | :-- |
-| Runtime | Bun **1.3.14+**, or Node.js **18+** |
-| Server URL | HTTPS. HTTP is accepted **only** for loopback development. |
-| Secret | A full `lic_...` license secret. Migrations preserve existing `sk_...` secrets. |
+| Runtime | Bun **1.3.14+** or Node.js **18+** |
+| Server URL | HTTPS. Plain `http://` works only on loopback. |
+| Key | A full `lic_...` key. Old `sk_...` keys still work. |
 
 ```powershell
 bun add keyzori
 ```
 
-The package is ESM and ships compiled JavaScript plus TypeScript declarations.
+ESM, with compiled JavaScript and TypeScript declarations.
 
 ---
 
-## ⚡ Recommended integration
+## ⚡ Getting started
 
 ```typescript
 import { LicenseClient, LicenseRequestError } from "keyzori";
@@ -82,7 +82,7 @@ process.once("SIGTERM", () => void shutdown());
 ```
 
 > [!TIP]
-> Attach event listeners **before** `activate()`, so the initial `ready` event cannot be missed.
+> Add your listeners **before** `activate()`, or you will miss `ready`.
 
 ---
 
@@ -109,8 +109,7 @@ process.once("SIGTERM", () => void shutdown());
 </tr>
 </table>
 
-> [!NOTE]
-> Device identification, networking, response-size enforcement, and event dispatch remain internal implementation details.
+Device identification, networking, response-size limits, and event dispatch stay internal.
 
 ---
 
@@ -122,31 +121,28 @@ type LicenseType = "lifetime" | "subscription" | "metered" | "trial";
 
 | Type | Behavior |
 | :-- | :-- |
-| ♾️ `lifetime` | No type-level expiry or usage balance. |
-| 📅 `subscription` | Valid through its configured expiry; managed manually or through Stripe. |
-| 📊 `metered` | One or more named integer balances. Activation and heartbeats are **free**. |
-| ⏳ `trial` | Begins on first activation and expires after its configured duration. |
+| ♾️ `lifetime` | No expiry, no balance. |
+| 📅 `subscription` | Valid until its expiry. Managed by hand or by Stripe. |
+| 📊 `metered` | Named balances. Activation and heartbeat are free. |
+| ⏳ `trial` | Starts on first activation, then runs out. |
 
-The latest type and client-visible metadata are returned by **each heartbeat**, so operator changes take effect without restarting the product.
+Every heartbeat returns the current type and metadata, so operator changes reach a running app without a restart.
 
 ---
 
 ## ⚙️ `LicenseClientConfig`
 
-| Property | Type | Required | Default | Description |
+| Property | Type | Required | Default | Means |
 | :-- | :-- | :--: | :-- | :-- |
-| `licenseKey` | `string` | ✅ | — | Full license secret, 1–128 trimmed characters. |
-| `serverUrl` | `string` | ✅ | — | HTTPS base URL. HTTP restricted to `localhost`, `127.0.0.1`, `[::1]`. |
-| `deviceId` | `string` | ➖ | Derived host ID | Application-specific identifier, 1–1024 trimmed characters. **Only its SHA-256 digest is transmitted.** |
-| `heartbeatIntervalMs` | `number` | ➖ | `30000` | Maximum delay after a completed heartbeat, clamped to ⅔ of the server session TTL. |
-| `maxRetries` | `number` | ➖ | `2` | Consecutive retryable heartbeat failures before `network:offline`. |
-| `requestTimeoutMs` | `number` | ➖ | `10000` | Timeout applied to every licensing request. |
-| `logLevel` | `LogLevel` | ➖ | `none` | Internal logging threshold. |
+| `licenseKey` | `string` | ✅ | — | The full key. 1–128 characters. |
+| `serverUrl` | `string` | ✅ | — | HTTPS. Plain HTTP only for `localhost`, `127.0.0.1`, `[::1]`. |
+| `deviceId` | `string` | ➖ | Derived from the host | 1–1024 characters. **Only its SHA-256 hash is sent.** |
+| `heartbeatIntervalMs` | `number` | ➖ | `30000` | Gap after a finished heartbeat, capped at ⅔ of the server TTL. |
+| `maxRetries` | `number` | ➖ | `2` | Failed heartbeats in a row before `network:offline`. |
+| `requestTimeoutMs` | `number` | ➖ | `10000` | Timeout on every request. |
+| `logLevel` | `LogLevel` | ➖ | `none` | Logging threshold. |
 
-> [!NOTE]
-> All numeric configuration values must be positive safe integers no greater than `2147483647`.
-
-`LogLevel` is `"none" | "error" | "warn" | "info" | "debug"`. `none` silences all SDK logging.
+Numbers must be positive integers up to `2147483647`. `LogLevel` is `"none" | "error" | "warn" | "info" | "debug"`.
 
 ---
 
@@ -158,15 +154,13 @@ The latest type and client-visible metadata are returned by **each heartbeat**, 
 new LicenseClient(config: LicenseClientConfig)
 ```
 
-Validates configuration, normalizes the server URL, and prepares a stable device digest. **It does not contact the server.**
+Validates the config, normalizes the URL, and prepares the device hash. It does not call the server.
 
 ### `events`
 
 ```typescript
 readonly events: LicenseEvents
 ```
-
-Register lifecycle listeners through this typed broker.
 
 ### 🔓 `activate()`
 
@@ -179,17 +173,17 @@ interface ActivationResult {
 }
 ```
 
-Activation validates the license and device policy, creates a server session, emits `ready`, and starts automatic heartbeats. **The opaque session token stays private to the client.**
+Checks the license and device, opens a session, emits `ready`, and starts heartbeats. The session token stays inside the client.
 
-| Situation | Behavior |
+| Situation | What happens |
 | :-- | :-- |
-| Concurrent `activate()` calls | Share one request |
-| Called while already active | Returns the latest result; no new session or heartbeat loop |
-| After a failed activation | ✅ Retryable |
-| After `deactivate()` | ❌ Terminal — later attempts are rejected |
+| Two `activate()` calls at once | They share one request. |
+| Called while already active | Returns the cached result. No new session. |
+| After a failure | ✅ You can retry. |
+| After `deactivate()` | ❌ Rejected. The client is done. |
 
 > [!CAUTION]
-> `metadata` is the client-visible JSON object configured on the license. Customer metadata is operator-only and never included in runtime responses. Values may be strings, numbers, booleans, `null`, arrays, or nested objects.
+> `metadata` is whatever you put on the license. Customer metadata never reaches an app. Values can be strings, numbers, booleans, `null`, arrays, or objects.
 
 ### 📊 `consume()`
 
@@ -207,10 +201,10 @@ interface UsageResult extends ConsumeInput {
 }
 ```
 
-`consume()` requires an active session. `meter` and `eventId` are trimmed and must contain 1–128 characters. `units` must be a positive safe integer no greater than `2147483647`.
+Needs an active session. `meter` and `eventId` are 1–128 characters. `units` is a positive integer up to `2147483647`.
 
 > [!IMPORTANT]
-> `eventId` is **idempotent per license**. Use the same ID when retrying the same logical action — an identical retry returns the original result. Reusing an ID with different meter or unit values is rejected.
+> `eventId` is your idempotency key. Reuse it when retrying the same action and you get the original result back. Reuse it with different values and the call is rejected.
 
 ```typescript
 import { randomUUID } from "node:crypto";
@@ -224,10 +218,10 @@ const result = await client.consume({
 console.info(`${result.remaining} export units remain`);
 ```
 
-| Failure | Scope |
+| Failure | Affects |
 | :-- | :-- |
-| Meter configuration errors, exhausted balances | Rejects **only the usage request** |
-| Revocation, expiry, device/IP denial, session expiry | Begins **terminal client cleanup** |
+| Bad meter, empty balance | Just that call. |
+| Revoked, expired, denied device or IP, dead session | The whole client shuts down. |
 
 ### 🔒 `deactivate()`
 
@@ -235,35 +229,33 @@ console.info(`${result.remaining} export units remain`);
 deactivate(): Promise<void>
 ```
 
-Stops future heartbeats, waits for current licensing requests, releases the server session, removes event listeners, and makes the client terminal. Repeated calls return the same promise and never send duplicate requests.
+Stops heartbeats, waits for in-flight requests, releases the session, removes listeners, and ends the client. Calling it twice returns the same promise.
 
 > [!NOTE]
-> If session release fails, local cleanup still completes and the promise rejects with the failure. The server session TTL remains the fallback after crashes or unreachable-server shutdowns.
+> If releasing the session fails, local cleanup still finishes and the promise rejects. After a crash, the server TTL cleans up instead.
 
 ---
 
 ## 📡 Events
 
-| Event | Listener arguments | When emitted |
+| Event | Arguments | Fires when |
 | :-- | :-- | :-- |
-| ✅ `ready` | `(activation)` | Exactly **once**, after initial activation succeeds. |
-| 💓 `heartbeat:success` | `(activation)` | Session refreshed; receives the latest type and metadata. |
-| ⚠️ `heartbeat:failed` | `(error, strikes)` | A retryable heartbeat failed. Also fires on the final strike. |
-| 🐢 `heartbeat:throttled` | `(retryAfterMs)` | A `429` delayed the next heartbeat **without** consuming a failure strike. |
-| 🟠 `license:expired` | `(reason)` | The license effective status is expired. |
-| 🔴 `license:revoked` | `(reason)` | The license effective status is revoked. |
-| ⏱️ `session:expired` | `(reason)` | The server session is invalid or expired. |
-| 🚫 `license:rejected` | `(reason)` | Another license, access, or meter policy rejected a request. |
-| 📴 `network:offline` | `(error)` | Consecutive retryable heartbeat failures reached `maxRetries`. |
+| ✅ `ready` | `(activation)` | The first activation succeeds. Once only. |
+| 💓 `heartbeat:success` | `(activation)` | A heartbeat lands, with the current type and metadata. |
+| ⚠️ `heartbeat:failed` | `(error, strikes)` | A heartbeat failed but may recover. Also fires on the last strike. |
+| 🐢 `heartbeat:throttled` | `(retryAfterMs)` | A `429` pushed the next heartbeat back. Costs no strike. |
+| 🟠 `license:expired` | `(reason)` | The license expired. |
+| 🔴 `license:revoked` | `(reason)` | The license was revoked. |
+| ⏱️ `session:expired` | `(reason)` | The session is gone. |
+| 🚫 `license:rejected` | `(reason)` | Some other policy rejected the call. |
+| 📴 `network:offline` | `(error)` | Failed heartbeats hit `maxRetries`. |
 
 > [!WARNING]
-> Fatal license/session events **and** `network:offline` trigger automatic deactivation.
+> Fatal license and session events, and `network:offline`, shut the client down.
 
-- Successful heartbeats reset the failure count.
-- A new heartbeat is scheduled only after the prior one finishes.
-- Consumer listener exceptions are contained and reported at `warn` level, so they cannot interrupt license enforcement or prevent other listeners from running.
-
-The event broker supports:
+- A good heartbeat resets the strike count.
+- The next heartbeat is scheduled only after the last one finishes.
+- If your listener throws, it is caught and logged at `warn`. It cannot break enforcement or block other listeners.
 
 ```typescript
 on<K>(event: K, listener: LicenseEventMap[K]): void
@@ -272,31 +264,29 @@ removeListener<K>(event: K, listener: LicenseEventMap[K]): void
 ```
 
 > [!TIP]
-> Pass the **same function reference** when removing a listener.
+> Pass the same function reference to remove a listener.
 
 ---
 
-## 🌐 HTTP contract
+## 🌐 What it sends
 
-The high-level client uses four JSON endpoints:
-
-| Endpoint | Request | Successful response |
+| Endpoint | Sends | Gets back |
 | :-- | :-- | :-- |
 | `POST /v1/activate` | `{ licenseKey, deviceId }` | `{ success, licenseType, metadata, sessionToken, sessionTtlSeconds }` |
-| `POST /v1/heartbeat` | `{ sessionToken, deviceId }` | `{ success, licenseType, metadata, sessionToken, sessionTtlSeconds }` |
+| `POST /v1/heartbeat` | `{ sessionToken, deviceId }` | Same shape |
 | `POST /v1/usage` | `{ sessionToken, deviceId, meter, units, eventId }` | `{ success, meter, units, eventId, remaining }` |
 | `POST /v1/deactivate` | `{ sessionToken, deviceId }` | `{ success }` |
 
 > [!IMPORTANT]
-> The full license secret is sent **only** during activation. Every later request uses the opaque session token and device digest.
+> The key goes out only on activation. Everything else uses the session token and the device hash.
 
-See the [full API reference](API-Reference) for status codes and admin routes.
+Full details in the [API reference](API-Reference).
 
 ---
 
 ## 🚨 Errors
 
-Non-success HTTP responses throw `LicenseRequestError`:
+Failed HTTP responses throw `LicenseRequestError`:
 
 ```typescript
 class LicenseRequestError extends Error {
@@ -305,40 +295,38 @@ class LicenseRequestError extends Error {
 }
 ```
 
-Stable `LicenseErrorCode` values:
-
 | Group | Codes |
 | :-- | :-- |
 | General | `INVALID_REQUEST`, `RATE_LIMITED`, `INTERNAL_ERROR` |
-| License state | `LICENSE_INVALID`, `LICENSE_REVOKED`, `LICENSE_EXPIRED` |
+| License | `LICENSE_INVALID`, `LICENSE_REVOKED`, `LICENSE_EXPIRED` |
 | Access | `IP_NOT_ALLOWED`, `DEVICE_NOT_ALLOWED`, `IP_REGISTRATION_LIMIT`, `DEVICE_REGISTRATION_LIMIT` |
 | Session | `SESSION_INVALID_OR_EXPIRED`, `CONCURRENT_SESSION_LIMIT` |
-| Metering | `METER_NOT_FOUND`, `METER_ARCHIVED`, `METER_EXHAUSTED`, `USAGE_EVENT_CONFLICT` |
+| Meters | `METER_NOT_FOUND`, `METER_ARCHIVED`, `METER_EXHAUSTED`, `USAGE_EVENT_CONFLICT` |
 
 > [!NOTE]
-> Network failures, timeouts, malformed responses, oversized responses, and response/request mismatches throw standard `Error` instances — not `LicenseRequestError`.
+> Network failures, timeouts, bad or oversized responses, and mismatched replies throw a plain `Error` instead.
 
 ---
 
-## 🔒 Runtime and security considerations
+## 🔒 Things to know
 
-| | Consideration |
+| | |
 | :--: | :-- |
-| 🔑 | Treat `licenseKey` and `sessionToken` as **credentials**. The SDK never exposes the session token through its high-level methods or events. |
-| 🔐 | Use HTTPS outside loopback development; remote cleartext URLs are rejected. |
-| ↩️ | Fetch redirect mode is `error`, so redirects cannot forward credentials or request bodies to another origin. |
-| 📏 | Each response body is limited to **256 KiB** before parsing. Payloads, TTLs, meter values, and echoed usage identifiers are validated. |
-| 🖥️ | An explicit `deviceId` is trimmed and SHA-256 hashed. Without one, the SDK derives a digest from host OS and network-adapter properties — substantial host changes can register a **new device**. |
-| ⚠️ | Device-side licensing can be modified by users who control the host. **Use server-side authorization for high-value operations.** |
-| 🏷️ | License metadata is visible to the licensed application and **must not contain secrets**. |
-| 🛑 | Await `deactivate()` during orderly shutdown, while relying on the server TTL after crashes. |
+| 🔑 | Treat the key and the token as credentials. The SDK never hands you the token. |
+| 🔐 | Use HTTPS outside loopback. Remote plaintext URLs are refused. |
+| ↩️ | Redirects are refused, so credentials cannot be forwarded to another origin. |
+| 📏 | Response bodies are capped at 256 KiB and validated before use. |
+| 🖥️ | Your `deviceId` is hashed. Without one, the SDK builds a hash from host and network-adapter details — big hardware changes can look like a new device. |
+| ⚠️ | Anyone who controls the machine can tamper with client-side licensing. **Authorize high-value work server-side.** |
+| 🏷️ | License metadata is readable by the app. No secrets. |
+| 🛑 | Await `deactivate()` on a clean shutdown. After a crash the server TTL handles it. |
 
 <details>
-<summary><b>Compiled-executable testing</b></summary>
+<summary><b>Compiled executables</b></summary>
 
 <br/>
 
-Bun standalone executables are release-tested with `bun build --compile`. The compiled fixture imports the built package and exercises activation, automatic heartbeat refresh, named-meter consumption, deactivation, token reuse, key omission after activation, device hashing, and redirect refusal.
+Bun standalone binaries are tested each release with `bun build --compile`. The fixture imports the built package and exercises activation, heartbeat refresh, meter spending, deactivation, token reuse, key omission after activation, device hashing, and redirect refusal.
 
 </details>
 

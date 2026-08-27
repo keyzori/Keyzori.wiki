@@ -1,125 +1,117 @@
 # 📊 Operations
 
-> *Running Keyzori in production: what to watch, what to back up, and what to do when something breaks.*
+What to watch, what to back up, and what to do when something breaks.
 
 ---
 
 ## 👀 Monitor
 
-Track these signals:
-
-| Category | Watch |
+| Area | Watch |
 | :-- | :-- |
 | 🩺 Health | `/ready`, process restarts |
 | 🌐 HTTP | 5xx and 429 rates |
-| 🔑 Licensing | Activation rejection reasons |
-| 💳 Billing | Stripe synchronization failures |
+| 🔑 Licensing | Why activations get rejected |
+| 💳 Billing | Stripe sync failures |
 | 🐘 PostgreSQL | Latency, storage |
 | ⚡ Redis | Latency, memory, evictions |
 
-The authenticated [statistics API](API-Reference#-activity-and-statistics) provides lifetime totals, time buckets, filters, and recent detailed events.
+The [statistics API](API-Reference#-activity-and-statistics) gives lifetime totals, time buckets, filters, and recent events.
 
-Detailed activity is pruned after `KEYZORI_EVENT_RETENTION_DAYS`; **lifetime totals remain**. Heartbeats also update minute buckets.
+Detailed activity is pruned after `KEYZORI_EVENT_RETENTION_DAYS`. Lifetime totals stay.
 
 > [!CAUTION]
-> Logs and exported telemetry must **never** contain full license keys, admin credentials, database URLs, raw request bodies, or unscoped IP/device identifiers.
+> Logs and exported telemetry must never contain license keys, admin credentials, database URLs, raw request bodies, or unscoped IP and device IDs.
 
 ---
 
-## 💾 Back up and restore
+## 💾 Backups
 
-| Store | Contains | Backup posture |
+| Store | Holds | What to do |
 | :-- | :-- | :-- |
-| 🐘 **PostgreSQL** | Customers, license hashes and policy, access registrations, meters and ledger entries, activity totals, Stripe sync state | ❗ **Required** — tested point-in-time or scheduled recovery |
-| ⚡ **Redis** | Runtime sessions, rate-limit state | Recreatable — but losing it invalidates active sessions |
+| 🐘 **PostgreSQL** | Customers, key hashes, policy, registrations, meters, ledger, activity, Stripe state | ❗ **Back it up.** Test the restore. |
+| ⚡ **Redis** | Sessions and rate-limit counters | Nothing. Losing it just means apps activate again. |
 
-> [!NOTE]
-> A Redis loss is survivable. Plan for clients to **activate again** after recovery.
-
-### Restore procedure
+### Restoring
 
 > [!WARNING]
-> Follow these in order. Restoring PostgreSQL without clearing mismatched Redis state leaves sessions pointing at licenses that may no longer exist.
+> Order matters. Restoring PostgreSQL while Redis holds older sessions leaves tokens pointing at licenses that may no longer exist.
 
-1. 🛑 Stop write traffic.
-2. 🐘 Restore PostgreSQL to a consistent point.
-3. 🗄️ Apply committed migrations with the **matching Keyzori release**.
-4. ⚡ Clear or replace Redis session data if its state is not from the same point.
-5. ▶️ Start Keyzori and wait for `/ready`.
-6. 💳 Reconcile linked Stripe subscriptions from current Stripe state.
+1. 🛑 Stop writes.
+2. 🐘 Restore PostgreSQL.
+3. 🗄️ Run migrations with the **matching Keyzori release**.
+4. ⚡ Clear Redis if its state is from a different point.
+5. ▶️ Start Keyzori, wait for `/ready`.
+6. 💳 Re-sync linked Stripe subscriptions.
 
 ---
 
-## 🚀 Deploy and recover
+## 🚀 Deploying
 
-**Before every deployment:**
+**Before:** note the exact image tag, and take a tested PostgreSQL backup.
 
-- 📌 Record the exact release image tag.
-- 💾 Take a tested PostgreSQL backup.
-
-**During:** start the new image, let it apply its committed migrations, and shift traffic **only after `/ready` succeeds**. Confirm `keyzori admin --help` during the rollout.
+**During:** start the new image, let it migrate, and send traffic only after `/ready` passes. Check `keyzori admin --help` works.
 
 > [!CAUTION]
-> This release is a clean contract break and provides **no** old API, SDK, CLI, or schema aliases. Do not run an older Keyzori binary against a database migrated by this release.
+> This release breaks the old contract and ships no aliases. Never run an older binary against a database this release has migrated.
 
-**Recovery** means stopping writes and restoring the matching pre-deployment database backup with the matching release image tag.
+**To recover:** stop writes, restore the pre-deployment backup, and run the matching image tag.
 
 ---
 
-## 🔄 Rotate secrets
+## 🔄 Rotating secrets
 
-| Secret | Procedure |
+| Secret | How |
 | :-- | :-- |
-| 🔐 Admin API key | Put the new value in `KEYZORI_ADMIN_API_KEY` and the previous value **temporarily** in `KEYZORI_ADMIN_API_KEYS`. |
-| 🔑 License secret | Use the explicit rotate action. The new full `licenseKey` is shown **once** and all existing runtime sessions are terminated. |
-| 💳 Stripe webhook secret | Update Stripe **and** Keyzori together, so signature verification is never silently bypassed. |
+| 🔐 Admin key | Put the new one in `KEYZORI_ADMIN_API_KEY` and the old one in `KEYZORI_ADMIN_API_KEYS` until clients catch up. |
+| 🔑 License key | Use the rotate action. The new key is shown once and every session is dropped. |
+| 💳 Stripe webhook secret | Change it in Stripe and Keyzori together, so verification is never skipped. |
 
 ---
 
-## 🕵️ Privacy and retention
+## 🕵️ Privacy
 
-Activity feeds show only identifiers needed to locate a customer or license. Exact IP and device values are limited to the [authenticated per-license access view](API-Reference#-access-allowlists-and-registrations).
+Activity feeds show only enough to find a customer or license. Exact IPs and device IDs live in the [per-license access view](API-Reference#-access-allowlists-and-registrations).
 
 > [!TIP]
-> Choose the **shortest** detailed retention period compatible with support and audit needs, and document any export or backup retention separately.
+> Keep the shortest retention window your support and audit needs allow. Track export and backup retention separately.
 
 ---
 
-## 🚨 Incident actions
+## 🚨 Incidents
 
 <details open>
-<summary><b>🔓 Compromised license</b></summary>
+<summary><b>🔓 A key leaked</b></summary>
 
 <br/>
 
-Rotate or revoke it, and verify session termination.
+Rotate or revoke it, then confirm the sessions are gone.
 
 </details>
 
 <details>
-<summary><b>🖥️ Unexpected device/IP exhaustion</b></summary>
+<summary><b>🖥️ Device or IP slots full</b></summary>
 
 <br/>
 
-Inspect registrations, remove the affected slot, and confirm whether an explicit allowlist became restrictive. See [registrations vs. allowlists](Licensing-Model#registrations-vs-allowlists).
+Check the registrations, free the stale slot, and check whether an allowlist entry turned that dimension restrictive. See [registrations and allowlists](Licensing-Model#registrations-and-allowlists-are-different-things).
 
 </details>
 
 <details>
-<summary><b>📊 Meter dispute</b></summary>
+<summary><b>📊 A customer disputes usage</b></summary>
 
 <br/>
 
-Inspect the immutable usage ledger and its stored event-ID digest. Adjust **only** with a documented operator reason.
+Read the usage ledger and its stored event-ID hash. Adjust only with a written reason.
 
 </details>
 
 <details>
-<summary><b>💳 Stripe mismatch</b></summary>
+<summary><b>💳 Stripe and Keyzori disagree</b></summary>
 
 <br/>
 
-Request a manual synchronization. It retrieves the **current** subscription rather than replaying old webhook state.
+Trigger a manual sync. It reads the current subscription rather than replaying old webhooks.
 
 </details>
 

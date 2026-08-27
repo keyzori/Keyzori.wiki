@@ -17,28 +17,26 @@
 
 ---
 
-Keyzori separates two audiences and never blurs them.
+Keyzori has two audiences and keeps them apart.
 
 | | Instance operator | Licensed product user |
 | :-- | :-- | :-- |
 | **Who** | You, running the server | Your customer, running your app |
-| **Interface** | Admin API + `keyzori admin` CLI | Nothing — the SDK works invisibly |
-| **Holds** | `X-Admin-Key`, all license data | One license secret, provisioned by you |
+| **Uses** | Admin API and the `keyzori admin` CLI | Nothing — the SDK works invisibly |
+| **Holds** | `X-Admin-Key` and all license data | One license key, which you give them |
 
 > [!IMPORTANT]
-> There is no end-user portal, no self-serve key view, and no Checkout flow. Operators provision secrets out of band.
+> There is no end-user portal and no self-serve key view. You hand out license keys yourself.
 
 ---
 
 ## 🚀 Start here
 
-Pick the path that matches what you are doing right now.
-
 <table>
 <tr>
 <td width="33%" valign="top">
 
-### 🛠️ I'm deploying it
+### 🛠️ Deploying it
 
 1. [Deployment](Deployment)
 2. [Configuration](Configuration)
@@ -47,7 +45,7 @@ Pick the path that matches what you are doing right now.
 </td>
 <td width="33%" valign="top">
 
-### 🔌 I'm integrating an app
+### 🔌 Integrating an app
 
 1. [SDK reference](SDK-Reference)
 2. [Runtime flow](Runtime-Flow)
@@ -56,7 +54,7 @@ Pick the path that matches what you are doing right now.
 </td>
 <td width="33%" valign="top">
 
-### 🧭 I'm learning the model
+### 🧭 Learning the model
 
 1. [Licensing model](Licensing-Model)
 2. [Product flow](Product-Flow)
@@ -70,74 +68,76 @@ Pick the path that matches what you are doing right now.
 
 ## 📚 All guides
 
-| | Guide | What it covers |
+| | Guide | Covers |
 | :--: | :-- | :-- |
-| 💻 | **[Deployment](Deployment)** | Compose, standalone container, reverse proxy, releases, native binary |
-| ⚙️ | **[Configuration](Configuration)** | Every `KEYZORI_` variable, with defaults and accepted ranges |
-| 🔑 | **[Licensing model](Licensing-Model)** | The four types, effective status, limits, allowlists, meters |
-| 🔄 | **[Product flow](Product-Flow)** | Operator setup, application runtime, operator feedback loop |
-| ⏱️ | **[Runtime flow](Runtime-Flow)** | Activation, session binding, heartbeat, validation order |
-| 🏗️ | **[Architecture](Architecture)** | One binary, three entrypoints, layer boundaries, storage |
-| 🔧 | **[SDK reference](SDK-Reference)** | `keyzori` npm package — config, methods, events, errors |
-| 🌐 | **[API reference](API-Reference)** | Every HTTP route, request/response shape, and error code |
-| 💾 | **[CLI reference](CLI-Reference)** | `keyzori admin` commands for customers, licenses, access, meters |
-| 📊 | **[Operations](Operations)** | Monitoring, backup/restore, secret rotation, incident playbooks |
-| 🩺 | **[Troubleshooting](Troubleshooting)** | Symptom-first fixes for startup, licensing, Stripe, migrations |
+| 💻 | **[Deployment](Deployment)** | Compose, containers, reverse proxy, releases, native binary |
+| ⚙️ | **[Configuration](Configuration)** | Every `KEYZORI_` variable, with defaults and ranges |
+| 🔑 | **[Licensing model](Licensing-Model)** | The four types, status, limits, allowlists, meters |
+| 🔄 | **[Product flow](Product-Flow)** | Setup, runtime, and what an operator can change |
+| ⏱️ | **[Runtime flow](Runtime-Flow)** | Activation, sessions, heartbeat, validation order |
+| 🏗️ | **[Architecture](Architecture)** | One binary, three entrypoints, layers, storage |
+| 🔧 | **[SDK reference](SDK-Reference)** | The `keyzori` package — config, methods, events, errors |
+| 🌐 | **[API reference](API-Reference)** | Every route, request and response shape, error codes |
+| 💾 | **[CLI reference](CLI-Reference)** | `keyzori admin` commands |
+| 📊 | **[Operations](Operations)** | Monitoring, backups, secret rotation, incidents |
+| 🩺 | **[Troubleshooting](Troubleshooting)** | Fixes by symptom |
 
 ---
 
-## 🗝️ Core vocabulary
+## 🗝️ Vocabulary
 
 | Term | Meaning |
 | :-- | :-- |
-| **`Customer`** | An operator-managed record that owns licenses. |
-| **`License`** | Type policy, limits, access rules, and client-visible `metadata`. |
-| **`licenseKey`** | The full secret. Shown **once**, after creation or rotation. Later views use `keyPrefix`. |
-| **`deviceId`** | Stable, hashed application/device identity used for registration and session binding. |
-| **Meter** | A named integer balance that records explicit, idempotent usage on a `metered` license. |
-| **Session** | An opaque, server-issued token bound to activation IP + `deviceId`, refreshed by heartbeat. |
+| **`Customer`** | A record you create that owns licenses. |
+| **`License`** | Type, limits, access rules, and `metadata` your app can read. |
+| **`licenseKey`** | The secret. Shown **once**, at creation or rotation. After that you see only `keyPrefix`. |
+| **`deviceId`** | A stable ID for the machine or install. Hashed before it is sent. |
+| **Meter** | A named counter that a `metered` license spends. |
+| **Session** | A short-lived token the server issues at activation. |
 
 ---
 
-## 🔒 Two credentials, two jobs
+## 🔒 Two credentials
+
+The license key is a password. You trade it for a session token, and the token does the day-to-day work.
 
 ```mermaid
 flowchart LR
-    K["🔑 licenseKey<br/><i>long-lived secret</i>"] -->|"POST /v1/activate<br/>(every launch, every device)"| S["🎟️ sessionToken<br/><i>short-lived, bound to IP + deviceId</i>"]
-    S -->|heartbeat| S
+    K["🔑 licenseKey<br/>the password"] -->|activate| S["🎟️ sessionToken<br/>expires in 45s"]
+    S -->|heartbeat<br/>resets the timer| S
     S -->|usage| S
-    S -->|deactivate / TTL lapse| X["✔️ released"]
-    X -.->|activate again| K
+    S -->|deactivate| E["✔️ released"]
+    S -.->|"expired, revoked,<br/>or new device"| K
 
     style K fill:#fff3cd,stroke:#d39e00,color:#000
     style S fill:#d1ecf1,stroke:#0c5460,color:#000
-    style X fill:#d4edda,stroke:#155724,color:#000
+    style E fill:#d4edda,stroke:#155724,color:#000
 ```
 
 | | `licenseKey` | `sessionToken` |
 | :-- | :-- | :-- |
-| **Lifetime** | Until revoked or rotated | Minutes — a TTL refreshed by heartbeat |
-| **Sent** | Only on `POST /v1/activate` | On heartbeat, usage, deactivate |
-| **Bound to** | Nothing — usable from any machine you provision it to | A hash of the activation IP + `deviceId` |
-| **Stored** | Hashed. Only `keyPrefix` is ever shown again | Redis, with the license's `sessionRevision` |
-| **If leaked** | Rotate it — the old secret stops working | Useless from another IP/device; expires on its own |
+| **Lives** | Until you revoke or rotate it | 45 seconds, extended by each heartbeat |
+| **Sent on** | `POST /v1/activate` only | Heartbeat, usage, deactivate |
+| **Tied to** | Nothing — works from any machine you give it to | The activation IP and `deviceId` |
+| **Stored as** | A hash. You never see the secret again | Redis, with the license `sessionRevision` |
+| **If leaked** | Rotate it | Useless elsewhere, and gone in 45 seconds |
 
 > [!IMPORTANT]
-> The key is **not** consumed by activating. It is your durable credential and is sent again on every new activation — each app launch, each additional device, and any time a session lapses, is terminated, or the license is revoked and restored. The session token exists so the secret stays off the high-frequency path (a heartbeat every ~30s), and so an operator can kill every live session instantly by bumping `sessionRevision`.
+> Activating does not use up the key. You send it again every time you need a new session — each app launch, each new device, and after a session expires or is terminated. The token exists so the secret stays off the every-45-seconds path, and so you can kill every live session at once.
 
 <details>
-<summary><b>What happens if I activate a license that is already active?</b></summary>
+<summary><b>What if I activate a license that is already active?</b></summary>
 
 <br/>
 
-**The server issues a brand-new session token every time.** There is no "return the existing session" path — each successful activation mints a fresh token.
+You get a new session token. The server never hands back an existing one.
 
-| | Behavior |
+| | What happens |
 | :-- | :-- |
-| Session slots | Each activation consumes one, counted against `maxSessions`. At the cap you get `CONCURRENT_SESSION_LIMIT`. |
-| Registration slots | **Not** re-consumed. If that exact `(ip, deviceId)` is already registered, no new IP/device slot is taken. |
-| Trial start | Set once, by compare-and-set. Re-activating never restarts a trial. |
-| The SDK | `client.activate()` short-circuits while the client is already active and returns the cached result **without** calling the server — so a normal integration never stacks sessions by accident. |
+| Session slots | Each activation takes one. At `maxSessions` you get `CONCURRENT_SESSION_LIMIT`. |
+| Device slots | Not taken again. A known `(ip, deviceId)` pair reuses its slot. |
+| Trials | Start once. Re-activating never restarts the clock. |
+| The SDK | `activate()` returns the cached result while already active, without calling the server. |
 
 </details>
 
@@ -145,6 +145,6 @@ flowchart LR
 
 <div align="center">
 
-**Next:** [Deployment](Deployment) → [Configuration](Configuration) → create your first customer with the [CLI](CLI-Reference)
+**Next:** [Deployment](Deployment) → [Configuration](Configuration) → create your first license with the [CLI](CLI-Reference)
 
 </div>

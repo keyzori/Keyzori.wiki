@@ -1,8 +1,6 @@
 # 🩺 Troubleshooting
 
-> *Symptom first. Find your symptom below, then the fix.*
-
-Start with focused verification:
+Find your symptom, then the fix.
 
 ```powershell
 bun run typecheck
@@ -12,49 +10,49 @@ $env:KEYZORI_LIVE_TEST_ENABLED="true"
 bun run test:live
 ```
 
-| Symptom | Section |
+| Symptom | Go to |
 | :-- | :-- |
 | Server will not start | [Startup](#-startup) |
-| Activation is refused | [Activation is rejected](#-activation-is-rejected) |
-| Session dies too soon | [Session expires unexpectedly](#️-session-expires-unexpectedly) |
+| Activation refused | [Activation is rejected](#-activation-is-rejected) |
+| Session dies too soon | [Sessions expiring](#-sessions-expiring) |
 | Usage calls fail | [Usage fails](#-usage-fails) |
 | Stripe is out of sync | [Stripe](#-stripe) |
-| Migration will not apply | [Migrations](#️-migrations) |
+| Migration will not apply | [Migrations](#-migrations) |
 
 ---
 
 ## 🚀 Startup
 
 <details open>
-<summary><b>❌ Stripe configuration is partial</b></summary>
+<summary><b>❌ Only one Stripe variable is set</b></summary>
 
 <br/>
 
-Set **both** `KEYZORI_STRIPE_SECRET_KEY` and `KEYZORI_STRIPE_WEBHOOK_SECRET`, or remove both.
+Set both `KEYZORI_STRIPE_SECRET_KEY` and `KEYZORI_STRIPE_WEBHOOK_SECRET`, or neither.
 
 > [!NOTE]
-> Keyzori intentionally refuses partial configuration instead of exposing a webhook or controls that cannot reconcile safely.
+> Keyzori refuses half-configured Stripe rather than exposing a webhook it cannot reconcile.
 
 </details>
 
 <details>
-<summary><b>❌ PostgreSQL or Redis is unavailable</b></summary>
+<summary><b>❌ PostgreSQL or Redis will not connect</b></summary>
 
 <br/>
 
-- Verify URL, credentials, TLS requirements, DNS, and firewall rules.
-- Remember that `localhost` **inside a container refers to that container**.
-- Check `/ready` — it returns `503` when either dependency fails.
-- Confirm the committed `drizzle` directory is beside the compiled executable.
+- Check the URL, credentials, TLS, DNS, and firewall.
+- Inside a container, `localhost` means that container.
+- `/ready` returns `503` when either one is down.
+- Make sure the `drizzle` directory sits next to the binary.
 
 </details>
 
 <details>
-<summary><b>❌ Forwarded IPs are wrong</b></summary>
+<summary><b>❌ Client IPs are wrong</b></summary>
 
 <br/>
 
-Leave proxy trust disabled unless requests can arrive **only** through known proxies. When enabled, list the immediate proxy networks in `KEYZORI_TRUSTED_PROXY_CIDRS` — an incorrect value affects IP limits.
+Leave proxy trust off unless requests can only arrive through your proxies. When on, list those proxy networks in `KEYZORI_TRUSTED_PROXY_CIDRS` — a wrong value breaks IP limits.
 
 </details>
 
@@ -64,50 +62,50 @@ Leave proxy trust disabled unless requests can arrive **only** through known pro
 
 ### 🚫 Activation is rejected
 
-Use the stable error code:
+Read the error code:
 
 | Code | Fix |
 | :-- | :-- |
-| `LICENSE_INVALID` / `LICENSE_REVOKED` / `LICENSE_EXPIRED` | Inspect the secret and effective status. |
-| `IP_NOT_ALLOWED` / `DEVICE_NOT_ALLOWED` | Inspect explicit **allowlists**. |
-| `IP_REGISTRATION_LIMIT` / `DEVICE_REGISTRATION_LIMIT` | Release a registered slot, or raise the corresponding limit. |
-| `CONCURRENT_SESSION_LIMIT` | Terminate sessions, or wait for the advertised TTL. |
+| `LICENSE_INVALID` / `LICENSE_REVOKED` / `LICENSE_EXPIRED` | Check the key and the status. |
+| `IP_NOT_ALLOWED` / `DEVICE_NOT_ALLOWED` | Check the allowlists. |
+| `IP_REGISTRATION_LIMIT` / `DEVICE_REGISTRATION_LIMIT` | Free a slot or raise the limit. |
+| `CONCURRENT_SESSION_LIMIT` | Terminate sessions or wait 45 seconds. |
 
 > [!TIP]
-> Type and policy changes apply on the **next** activation or heartbeat — there is nothing to restart.
+> Type and policy changes apply on the next activation or heartbeat. Nothing to restart.
 
-### ⏱️ Session expires unexpectedly
+### ⏱️ Sessions expiring
 
-Heartbeat, usage, and deactivation must use the server-issued token from activation **and** the same bound IP/device context.
+Heartbeat, usage, and deactivate need the token from activation, the same `deviceId`, and the same source IP.
 
-Any of these invalidates a session:
+A session dies on any of these:
 
 - 🔴 a revoke
-- 🔑 a secret rotation
-- 🛑 explicit session termination
+- 🔑 a key rotation
+- 🛑 a terminate-sessions call
 - ⚡ Redis loss
-- ⏳ a missed TTL
+- ⏳ a missed 45-second heartbeat
 
-Activate again after resolving the cause.
+Fix the cause, then activate again.
 
 ### 📊 Usage fails
 
 | Code | Fix |
 | :-- | :-- |
-| `METER_NOT_FOUND` | Verify the **immutable** meter name. |
-| `METER_ARCHIVED` | Create or use another active meter. |
-| `METER_EXHAUSTED` | Top up or adjust the balance with an operator reason. |
-| `USAGE_EVENT_CONFLICT` | The same `eventId` was reused with different meter or units. Generate an ID per logical event; keep it unchanged **only** for retries. |
+| `METER_NOT_FOUND` | Check the meter name. Names cannot change. |
+| `METER_ARCHIVED` | Use an active meter. |
+| `METER_EXHAUSTED` | Top up or adjust the balance, with a reason. |
+| `USAGE_EVENT_CONFLICT` | You reused an `eventId` with different data. Use a new ID per event; reuse it only for retries. |
 
 > [!IMPORTANT]
-> Activation and heartbeat **never** debit a meter. If a balance is dropping unexpectedly, something is calling `/v1/usage`.
+> Activation and heartbeat never spend a meter. If a balance is dropping, something is calling `/v1/usage`.
 
-### 🔓 A full secret was lost
+### 🔓 A key was lost
 
 > [!WARNING]
-> Full secrets **cannot** be recovered from a hash.
+> Keys cannot be recovered from a hash.
 
-Rotate the license, securely provision the new one-time `licenseKey`, and let Keyzori terminate existing sessions.
+Rotate the license, deliver the new key securely, and let Keyzori drop the old sessions.
 
 ---
 
@@ -118,12 +116,12 @@ Rotate the license, securely provision the new one-time `licenseKey`, and let Ke
 
 <br/>
 
-- Confirm the endpoint uses **its own** `whsec_...` signing secret.
-- Confirm the proxy does not transform the body.
-- Confirm Stripe targets `/webhooks/stripe`.
+- Use that endpoint's own `whsec_...` secret.
+- Make sure the proxy does not rewrite the body.
+- Point Stripe at `/webhooks/stripe`.
 
 > [!CAUTION]
-> Never disable signature verification.
+> Never turn signature verification off.
 
 </details>
 
@@ -132,10 +130,10 @@ Rotate the license, securely provision the new one-time `licenseKey`, and let Ke
 
 <br/>
 
-Request synchronization through `POST /admin/licenses/:id/actions/sync-stripe`. Keyzori retrieves **current** subscription state, so duplicate or out-of-order webhook delivery is not resolved by manually replaying event payloads.
+Call `POST /admin/licenses/:id/actions/sync-stripe`. It reads the current subscription, so replaying old webhooks will not help.
 
 > [!NOTE]
-> Manual revocation always wins. Payment recovery clears only a Stripe-originated revocation.
+> A manual revocation always wins. A recovered payment clears only a Stripe revocation.
 
 </details>
 
@@ -143,21 +141,17 @@ Request synchronization through `POST /admin/licenses/:id/actions/sync-stripe`. 
 
 ## 🗄️ Migrations
 
-**Before every release:** back up PostgreSQL, run `bun run db:check`.
+Before a release: back up PostgreSQL and run `bun run db:check`.
 
 > [!CAUTION]
 > Never use `db:push` in production.
 
-The vocabulary migration:
+The vocabulary migration keeps legacy keys and data, turns old usage balances into a default `usage` meter, and turns legacy mixed trials into the standalone trial policy with their remaining time.
 
-- ✅ preserves legacy secrets and data
-- ✅ converts prior usage balance into a default `usage` meter
-- ✅ converts legacy mixed trials into the standalone trial policy, with their remaining duration
-
-If migration validation stops on invalid legacy values, repair those rows **deliberately** and rerun.
+If validation stops on bad legacy values, fix those rows and rerun.
 
 > [!WARNING]
-> Do not edit migration history after shared deployment.
+> Never edit migration history after it has shipped.
 
 ---
 

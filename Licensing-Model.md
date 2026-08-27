@@ -1,37 +1,37 @@
 # 🔑 Licensing model
 
-> *How Keyzori decides whether a given application, on a given machine, right now, is allowed to run.*
+How Keyzori decides whether an app, on a given machine, is allowed to run right now.
 
-Keyzori separates **instance operators** from **licensed product users**. Operators manage customers and licenses through the authenticated admin API or local CLI. Product users receive no operator access; the licensed application uses the secret and session behind the scenes.
+You manage customers and licenses through the admin API or the CLI. Your customers get none of that — their app uses the key and the session behind the scenes.
 
 ---
 
 ## 🎫 License types
 
-Four types share a single row. Pick one at creation; switch later without rebuilding anything.
+Four types share one record. Pick one at creation and switch later without rebuilding anything.
 
-| | Type | Required policy | Runtime behavior |
+| | Type | Needs | Behavior |
 | :--: | :-- | :-- | :-- |
-| ♾️ | **`lifetime`** | None | Remains valid until manually revoked. |
-| 📅 | **`subscription`** | Future `expiresAt` | Expires at that time. Renewed manually or synchronized from Stripe. |
-| 📊 | **`metered`** | ≥ 1 active named meter | Activation and heartbeat are **free**. Only explicit usage reports debit balances. |
-| ⏳ | **`trial`** | Positive `trialDurationMinutes` | Starts atomically on first activation. Converting an existing license to `trial` starts a fresh trial immediately. |
+| ♾️ | **`lifetime`** | Nothing | Valid until you revoke it. |
+| 📅 | **`subscription`** | A future `expiresAt` | Expires then. Renew by hand or from Stripe. |
+| 📊 | **`metered`** | At least one active meter | Activation and heartbeat are free. Only usage calls spend. |
+| ⏳ | **`trial`** | A positive `trialDurationMinutes` | Starts on first activation. Switching a license to `trial` starts a fresh one. |
 
 > [!TIP]
-> A type change **preserves** the secret, customer, metadata, limits, allowlists, and registered devices. The new policy is enforced on the next runtime request, and the old type's configuration is retained as a dormant draft — so switching back later costs nothing.
+> Changing type keeps the key, customer, metadata, limits, allowlists, and registered devices. The old type's settings are parked as a draft, so switching back costs nothing.
 
 ---
 
-## 🚦 Effective status
+## 🚦 Status
 
-The server derives exactly one status and reason for every license.
+Every license has one status.
 
 ```mermaid
 flowchart TD
-    L[License] --> C{Type policy<br/>satisfied?}
+    L[License] --> C{Policy met?}
     C -->|yes| A["🟢 active"]
-    C -->|subscription past expiresAt<br/>or trial deadline passed| E["🟠 expired"]
-    C -->|manual or billing<br/>revocation present| R["🔴 revoked"]
+    C -->|past expiry or<br/>trial deadline| E["🟠 expired"]
+    C -->|revoked by you<br/>or by billing| R["🔴 revoked"]
 
     style A fill:#d4edda,stroke:#155724,color:#000
     style E fill:#fff3cd,stroke:#856404,color:#000
@@ -40,103 +40,99 @@ flowchart TD
 
 | Status | Meaning |
 | :-- | :-- |
-| 🟢 `active` | The current type policy permits access. |
-| 🟠 `expired` | A subscription expiry or started trial deadline has passed. |
-| 🔴 `revoked` | A manual revocation or Stripe billing revocation is active. |
+| 🟢 `active` | The type's policy allows access. |
+| 🟠 `expired` | A subscription expiry or trial deadline has passed. |
+| 🔴 `revoked` | You revoked it, or Stripe billing did. |
 
 > [!WARNING]
-> Manual and Stripe revocations are **independent** fields. Payment recovery can clear only a Stripe-originated revocation — it never lifts a manual one.
+> Manual and Stripe revocations are separate fields. A recovered payment clears only the Stripe one.
 
 ---
 
-## 🖥️ Device, IP, and session controls
+## 🖥️ Devices, IPs, and sessions
 
-`maxIps`, `maxDevices`, and `maxSessions` are non-negative integers.
+`maxIps`, `maxDevices`, and `maxSessions` are whole numbers.
 
 > [!NOTE]
-> **`0` means unlimited**, not "zero allowed".
+> **`0` means unlimited**, not zero.
 
-Registered IP and device slots record successful activation contexts. Operators can remove one IP or device registration, reset all registrations, and terminate active sessions.
-
-### Registrations vs. allowlists
-
-These are two different mechanisms, and confusing them is the most common source of surprise.
+### Registrations and allowlists are different things
 
 | | **Registrations** | **Allowlists** |
 | :-- | :-- | :-- |
-| Created by | The server, on successful activation | The operator, explicitly |
-| Purpose | Consume a slot against `maxIps` / `maxDevices` | Restrict *which* IPs/devices are acceptable at all |
-| Empty means | No slots used yet | **Unrestricted** |
-| Removing an entry | Frees a slot | Narrows or widens what is accepted |
+| Made by | The server, on a successful activation | You, by hand |
+| Job | Use up a slot against `maxIps` / `maxDevices` | Say which IPs and devices are acceptable at all |
+| When empty | No slots used | **Anything is allowed** |
+| Removing one | Frees a slot | Changes what is accepted |
 
-The allowlist semantics flip on first entry:
+Allowlists flip once you add an entry:
 
-- an empty IP allowlist accepts **any** IP, subject to `maxIps`;
-- once the first IP entry is added, **only listed IPs** are accepted;
-- an empty device allowlist accepts **any** device, subject to `maxDevices`;
-- once the first device entry is added, **only listed device IDs** are accepted.
+- Empty IP allowlist → any IP, up to `maxIps`.
+- One IP entry → **only** listed IPs.
+- Empty device allowlist → any device, up to `maxDevices`.
+- One device entry → **only** listed device IDs.
 
 > [!CAUTION]
-> Enabling the first allowlist entry is intentionally restrictive — it can lock out every device that is not on the list. Registration is serialized per license so concurrent activations cannot overrun either limit.
+> Adding the first allowlist entry locks out everything else. Registration is serialized per license, so two activations at once cannot overrun a limit.
 
 ### Sessions
 
-Sessions are opaque server-issued tokens stored in Redis, bound to the activation IP and `deviceId`, and refreshed by heartbeat. The license secret is sent only for activation. Rotation and revocation terminate existing sessions.
+Sessions are opaque tokens in Redis, tied to the activation IP and `deviceId`, and extended by heartbeat. Rotating or revoking a license drops them all.
 
 ---
 
-## 📊 Named usage meters
+## 📊 Meters
 
-Meter names are **immutable** within a license. Operators may create, archive, top up, or adjust a meter. Every operator meter lifecycle or balance change requires a reason and creates a durable ledger entry.
+Meter names cannot be changed. You can create, archive, top up, or adjust a meter. Every change needs a reason and writes a ledger entry.
 
-Applications consume usage through `POST /v1/usage` with a positive integer `units` value and a per-license `eventId`:
+Apps spend with `POST /v1/usage`, passing whole `units` and an `eventId` that is unique per license.
 
-| Scenario | Result |
+| Call | Result |
 | :-- | :-- |
-| First call with a given `eventId` | ✅ Debit + ledger insert, in **one atomic transaction** |
-| Identical retry (same meter, units, `eventId`) | ✅ Returns the original result — **no second debit** |
+| First call with an `eventId` | ✅ Debit and ledger write, in one transaction |
+| Same meter, units, and `eventId` again | ✅ The original result, no second debit |
 | Same `eventId`, different meter or units | ❌ `USAGE_EVENT_CONFLICT` |
-| Archived, missing, or exhausted meter | ❌ Rejected without changing a balance |
+| Archived, missing, or empty meter | ❌ Rejected, balance untouched |
 
 > [!IMPORTANT]
-> The usage response echoes the caller's `eventId`, but the durable operator ledger stores only its **SHA-256 digest**.
+> The response echoes your `eventId`, but the ledger stores only its SHA-256 hash.
 
 ---
 
-## 🏷️ Metadata and secret handling
+## 🏷️ Metadata and keys
 
-`metadata` is arbitrary JSON returned after successful activation and heartbeat.
+`metadata` is JSON returned after activation and heartbeat.
 
 > [!CAUTION]
-> `metadata` **must not contain secrets**. Every licensed application holding the license can read it.
+> Never put secrets in `metadata`. Every app holding the license can read it.
 
-| Aspect | Behavior |
+| | |
 | :-- | :-- |
-| New secret prefix | `lic_` |
-| Full `licenseKey` returned | Only after **creation** or **rotation** |
-| All later operator responses | Expose `keyPrefix` only |
-| Storage | Hashed — the plaintext is never persisted |
-| Legacy `sk_` secrets | Remain valid; their stored hashes are preserved |
+| New key prefix | `lic_` |
+| Full key shown | At creation and rotation only |
+| Everywhere else | `keyPrefix` |
+| Stored as | A hash — the secret is never saved |
+| Old `sk_` keys | Still work; their hashes were kept |
 
 ---
 
-## 💳 Stripe-managed subscriptions
+## 💳 Stripe subscriptions
 
-When Stripe is configured, an operator may link an **existing** Stripe subscription to a `subscription` license.
+If Stripe is configured, you can link an existing subscription to a `subscription` license.
 
 > [!NOTE]
-> Keyzori does not create Checkout sessions, expose a customer portal, or give product users access to licensing controls.
+> Keyzori does not create Checkout sessions or a customer portal, and gives your customers no billing controls.
 
-Current Stripe state is reconciled after every relevant webhook, so retries and event ordering do not determine access.
+Keyzori re-reads Stripe after every relevant webhook, so retries and out-of-order delivery do not matter.
 
 | Stripe state | Access |
 | :-- | :--: |
-| `active` | ✅ Usable |
-| `trialing` | ✅ Usable |
-| `past_due`, still paid through | ✅ Usable |
-| Terminal / no longer paid through | ❌ Billing revocation |
+| `active` | ✅ |
+| `trialing` | ✅ |
+| `past_due`, still paid through | ✅ |
+| Anything terminal or unpaid | ❌ Billing revocation |
 
-Changing the license to another type unlinks it after operator confirmation, and **never** modifies the Stripe subscription.
+Switching the license to another type unlinks it after you confirm. The Stripe subscription is never touched.
 
 ---
 

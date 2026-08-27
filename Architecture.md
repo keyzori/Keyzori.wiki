@@ -1,12 +1,12 @@
 # 🏗️ Architecture
 
-> *One image. One compiled executable. Three entrypoints.*
+One image. One compiled binary. Three ways to run it.
 
-| Entrypoint | What it does |
+| Command | Does |
 | :-- | :-- |
-| `keyzori serve` | Starts the API, migration startup, activity retention, and optional Stripe synchronization. |
-| `keyzori admin ...` | Runs operator commands **directly against PostgreSQL** — not through the HTTP API. |
-| `keyzori healthcheck` | Checks the running server's readiness endpoint. |
+| `keyzori serve` | Runs the API, applies migrations, prunes activity, syncs Stripe if configured. |
+| `keyzori admin ...` | Operator commands, straight against PostgreSQL — not through the HTTP API. |
+| `keyzori healthcheck` | Hits the server's readiness endpoint. |
 
 ---
 
@@ -14,16 +14,16 @@
 
 ```mermaid
 flowchart LR
-    Product["💻 Licensed product"] -->|activate, heartbeat,<br/>usage, deactivate| HTTP["🌐 Keyzori HTTP process"]
-    Operator["👤 Operator"] --> AdminAPI["🔐 Admin API"]
+    Product["💻 Your app"] -->|activate, heartbeat,<br/>usage, deactivate| HTTP["🌐 Keyzori"]
+    Operator["👤 You"] --> AdminAPI["🔐 Admin API"]
     Operator --> CLI["💾 keyzori admin"]
     AdminAPI --> Services["⚙️ Services"]
     CLI --> Services
     HTTP --> Services
     Services --> Postgres[("🐘 PostgreSQL")]
     Services --> Redis[("⚡ Redis")]
-    Stripe["💳 Stripe webhooks<br/>and reconciliation"] --> Services
-    Services --> Activity["📊 Durable activity"]
+    Stripe["💳 Stripe"] --> Services
+    Services --> Activity["📊 Activity"]
     Activity --> Postgres
 
     style Product fill:#d1ecf1,stroke:#0c5460,color:#000
@@ -33,56 +33,54 @@ flowchart LR
 
 ---
 
-## 🧱 Layer boundaries
+## 🧱 Layers
 
 > [!IMPORTANT]
-> These layers do not cross. A domain file importing Drizzle, Redis, Elysia, or Commander is a bug.
+> Layers do not cross. A domain file importing Drizzle, Redis, Elysia, or Commander is a bug.
 
-| Layer | Responsibility | May **not** import |
+| Layer | Does | Cannot import |
 | :-- | :-- | :-- |
-| **Domain** | Entities and repository contracts for customers, licenses, meters, registrations, activity, and Stripe synchronization. | Web or database frameworks |
-| **Application** | Enforces type behavior, status, registration, metering, and operator management. | Concrete infrastructure |
-| **Infrastructure** | Drizzle repositories for durable PostgreSQL storage and transactional operations; Redis for bound sessions, concurrency, and rate limits. | — |
-| **Controllers** | Elysia plugins validating the public runtime and authenticated admin contracts. | — |
+| **Domain** | Entities and repository contracts. | Web or database frameworks |
+| **Application** | Type rules, status, registration, metering, admin operations. | Concrete infrastructure |
+| **Infrastructure** | Drizzle for PostgreSQL, Redis for sessions and limits. | — |
+| **Controllers** | Elysia plugins that validate the public and admin contracts. | — |
 
 ---
 
-## 💾 Data and realtime statistics
+## 💾 Storage
 
-PostgreSQL stores detailed activity for the configured retention period, lifetime counters, and minute buckets for high-volume heartbeat traffic.
+PostgreSQL holds detailed activity for the retention window, lifetime counters, and minute buckets for heartbeat traffic.
 
 > [!CAUTION]
-> General activity API payloads never contain the full license secret, raw IP, or raw device ID. Exact access identifiers are exposed **only** in the authenticated per-license access view.
+> Activity payloads never carry the full key, a raw IP, or a raw device ID. Exact values appear only in the per-license access view.
 
-### Concurrency primitives
-
-| Operation | Mechanism | Guarantees |
+| Operation | How | Guarantee |
 | :-- | :-- | :-- |
-| Meter consumption | DB transaction + unique `(licenseId, eventId)` | Retries cannot double-charge |
-| Registration | Per-license advisory transaction lock | Concurrent activations cannot overrun limits |
-| Session admission / refresh | Redis scripts | Concurrency and token binding stay atomic |
+| Spending a meter | Transaction plus a unique `(licenseId, eventId)` | Retries cannot double-charge |
+| Taking a slot | Per-license advisory lock | Two activations cannot overrun a limit |
+| Opening a session | Redis script | Count and binding stay consistent |
 
 ---
 
-## 🧩 Optional components
+## 🧩 Stripe
 
 <details>
-<summary><b>Stripe integration</b> — enabled only when both Stripe secrets are configured</summary>
+<summary><b>Only mounted when both Stripe secrets are set</b></summary>
 
 <br/>
 
-Verified webhook events are durably queued, deduplicated by Stripe event ID, and processed asynchronously. Processing **retrieves current subscription state** before updating access, which is what makes duplicate and out-of-order delivery safe.
+Verified webhooks are queued, deduplicated by event ID, and processed in the background. Processing re-reads the subscription from Stripe before changing access, so duplicate and out-of-order delivery are both safe.
 
 </details>
 
 ---
 
-## 📦 Container boundary
+## 📦 The image
 
-The multi-stage Docker build installs locked dependencies with a BuildKit cache and copies `keyzori`, migrations, and legal notices into a pinned **non-root distroless** runtime. Compose runs it read-only and drops Linux capabilities.
+A multi-stage build installs locked dependencies, then copies `keyzori`, the migrations, and the legal notices into a pinned non-root distroless image. Compose runs it read-only with all capabilities dropped.
 
 > [!NOTE]
-> The runtime image includes **neither Bun nor `node_modules`** — just the compiled executable and its migrations.
+> The runtime image contains no Bun and no `node_modules`.
 
 ---
 

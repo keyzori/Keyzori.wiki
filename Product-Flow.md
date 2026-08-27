@@ -1,80 +1,80 @@
 # 🔄 Product flow
 
-> *The full lifecycle, from an operator creating a customer to an application releasing its session.*
+From creating a customer to the app releasing its session.
 
 ```mermaid
 flowchart LR
-    subgraph OP["👤 Operator setup"]
+    subgraph OP["👤 You set it up"]
         direction TB
         A1[Create customer] --> A2[Create license]
-        A2 --> A3[Reveal secret once]
-        A3 --> A4[Provision to app]
+        A2 --> A3[Copy the key]
+        A3 --> A4[Give it to the app]
     end
-    subgraph RT["💻 Application runtime"]
+    subgraph RT["💻 The app runs"]
         direction TB
         B1[activate] --> B2[heartbeat]
-        B2 --> B3[consume]
+        B2 --> B3[usage]
         B3 --> B4[deactivate]
     end
-    subgraph FB["📊 Operator feedback"]
+    subgraph FB["📊 You watch and adjust"]
         direction TB
-        C1[Activity + statistics] --> C2[Revoke, rotate, adjust]
+        C1[Activity and stats] --> C2[Revoke, rotate, adjust]
     end
     OP --> RT --> FB
-    FB -.->|applies on next request| RT
+    FB -.->|applies on the next call| RT
 ```
 
 ---
 
-## 👤 Operator setup
+## 👤 Setup
 
-1. The instance operator uses `keyzori admin` or the authenticated `/admin/*` API.
-2. They create a **`Customer`**, then create a **`License`** with one of the [four supported types](Licensing-Model#-license-types).
-3. Keyzori reveals the new `licenseKey` **once**. Later views show only `keyPrefix`.
-4. For a `metered` license, the operator creates one or more named meters. For a Stripe-managed subscription, they link an existing Stripe subscription.
-5. The operator securely provisions the secret to the licensed application.
+1. Use `keyzori admin` or the `/admin/*` API.
+2. Create a **`Customer`**, then a **`License`** of one of the [four types](Licensing-Model#-license-types).
+3. Copy the `licenseKey`. It is shown **once** — after that you see only `keyPrefix`.
+4. For `metered`, add meters. For a Stripe subscription, link it.
+5. Get the key to the app securely.
 
 > [!IMPORTANT]
-> The product user does not receive a Keyzori login or management interface. Provisioning is entirely the operator's responsibility.
+> Your customer gets no Keyzori login. Delivering the key is your job.
 
 ---
 
-## 💻 Application runtime
+## 💻 Runtime
 
 | Step | Call | Notes |
 | :--: | :-- | :-- |
-| 1 | Derive or accept a stable `deviceId` | The SDK derives one from host properties if you do not supply it. |
-| 2 | `activate()` with the secret | Server applies status, expiry, allowlist, registration, and concurrency policy, then returns a **bound session token**. |
-| 3 | Automatic heartbeat | The SDK refreshes the token on its own. **The secret is not resent.** |
-| 4 | `consume({ meter, units, eventId })` | Metered work is reported explicitly. Retries are idempotent. |
-| 5 | `deactivate()` | Releases the session immediately. |
+| 1 | Set a stable `deviceId` | The SDK derives one from the host if you skip this. |
+| 2 | `activate()` | The server checks status, expiry, allowlists, slots, and session count, then returns a token. |
+| 3 | Heartbeat | Automatic. **The key is not sent again.** |
+| 4 | `consume({ meter, units, eventId })` | Explicit. Safe to retry. |
+| 5 | `deactivate()` | Frees the session now. |
 
 > [!NOTE]
-> Redis expiry remains the fallback after an unclean shutdown — a crashed client's session drains on its own TTL.
+> If the app crashes, the session expires on its own after 45 seconds.
 
 ---
 
-## 📊 Operator feedback
+## 📊 Watching and adjusting
 
-Every material management or runtime action updates lifetime totals. Detailed audit, rejection, and usage records are retained for the configured window and available through the authenticated [activity and statistics APIs](API-Reference#-activity-and-statistics).
+Every action updates lifetime totals. Detailed records are kept for the retention window and available through the [activity and statistics APIs](API-Reference#-activity-and-statistics).
 
-### What an operator can do at any time
+### What you can change at any time
 
 | Action | Effect |
 | :-- | :-- |
 | Revoke / restore | Blocks or restores access |
-| Rotate the secret | New one-time `licenseKey`; **all sessions terminated** |
-| Terminate sessions | Forces reactivation |
-| Release IP/device slots | Frees registration capacity |
-| Manage allowlists | Restricts or widens accepted IPs/devices |
-| Create, archive, top up, adjust meters | Always with an audited reason |
+| Rotate the key | New key shown once; **all sessions dropped** |
+| Terminate sessions | Forces the app to activate again |
+| Free IP or device slots | Makes room for new machines |
+| Edit allowlists | Narrows or widens what is accepted |
+| Create, archive, top up, adjust meters | Each needs a reason |
 
-### When changes take effect
+### When changes land
 
 > [!TIP]
-> Type, status, expiry, allowlist, metadata, and session-revision changes apply on the **next runtime request** — no restart required.
+> Type, status, expiry, allowlist, and metadata changes apply on the **next call**. Nothing needs restarting.
 
-Registration and concurrency limits gate *future* registrations or activations rather than silently ejecting a valid session. Lowering `maxDevices` does not kick anyone off mid-session.
+Slot and session limits gate *new* registrations and activations. Lowering `maxDevices` does not kick anyone off mid-session.
 
 ---
 
