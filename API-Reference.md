@@ -87,6 +87,50 @@ Runtime sessions are bound to the source IP and `deviceId`. A heartbeat or usage
 > [!NOTE]
 > Policy changes take effect on the **next** request. `maxIps` and `maxDevices` gate future *registrations*, while `maxSessions` gates future *activations* — lowering a limit does not silently eject an existing valid session. Sessions expire after the returned TTL unless heartbeats refresh them.
 
+### 🔄 The integration loop
+
+There is no cookie, header, or server-side handle to manage. `sessionToken` is a plain field in the activate response body, and you echo it back in the body of every later call.
+
+```mermaid
+flowchart LR
+    A["1️⃣ activate<br/><i>licenseKey + deviceId</i>"] --> B["2️⃣ hold sessionToken<br/><i>in memory</i>"]
+    B --> C["3️⃣ heartbeat<br/><i>before TTL elapses</i>"]
+    C --> B
+    B --> D["usage / deactivate<br/><i>sessionToken + deviceId</i>"]
+    D -.->|403 SESSION_INVALID_OR_EXPIRED| A
+
+    style A fill:#fff3cd,stroke:#d39e00,color:#000
+    style B fill:#d1ecf1,stroke:#0c5460,color:#000
+```
+
+| Step | Call | Carries |
+| :--: | :-- | :-- |
+| 1 | `POST /v1/activate` | `licenseKey` + `deviceId` — **the only call that takes the secret** |
+| 2 | — | Hold the returned `sessionToken`; it expires in `sessionTtlSeconds`. |
+| 3 | `POST /v1/heartbeat` | `sessionToken` + `deviceId`. Returns the **same** token with a reset TTL. |
+| 4 | `POST /v1/usage` | `sessionToken` + `deviceId` + meter fields. |
+| 5 | `POST /v1/deactivate` | `sessionToken` + `deviceId`. Releases the session slot immediately. |
+
+> [!IMPORTANT]
+> `deviceId` must be **byte-identical** on every call, and the source IP must not change. Both are part of the session binding — a mismatch returns `SESSION_INVALID_OR_EXPIRED`, not a subtler error.
+
+**When the session lapses**, the next call returns `403 SESSION_INVALID_OR_EXPIRED`. Recovery is step 1 again with the license key. Treat that as routine, not as an error path — it also fires after an operator revoke, rotation, or session termination.
+
+<details>
+<summary><b>One-shot clients</b> — scripts, cron jobs, serverless functions</summary>
+
+<br/>
+
+A caller that reports a single usage event and exits still needs three round trips: activate → usage → deactivate.
+
+> [!TIP]
+> Do not skip the `deactivate`. Without it the session slot is held until its TTL expires. That is harmless at the default `maxSessions: 0` (unlimited), but with a session cap a burst of short-lived callers will exhaust it and later ones will get `CONCURRENT_SESSION_LIMIT`.
+
+</details>
+
+> [!CAUTION]
+> Keyzori does not terminate TLS — a reverse proxy does. Over cleartext `http://`, both the license key and the session token are exposed on the wire, and IP/device binding will not protect a token from an attacker sharing the client's egress IP. The SDK refuses non-loopback `http://` for this reason; a direct HTTP client has no such guard.
+
 ### 🔓 `POST /v1/activate`
 
 Validates the full secret, registers the IP/device when allowed, starts a new trial on its first successful activation, and creates a session.
