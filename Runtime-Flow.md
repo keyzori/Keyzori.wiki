@@ -1,7 +1,7 @@
 # ⏱️ Runtime flow
 
 > [!IMPORTANT]
-> The license secret is used **once**, to activate. Every later request uses the server-issued session token.
+> The license secret is sent **only** to activate. Every later request in that session uses the server-issued session token — but the secret itself is durable and is sent again on each new activation.
 
 ---
 
@@ -36,6 +36,22 @@ sequenceDiagram
     App->>API: POST /v1/deactivate (sessionToken, deviceId)
     API->>Redis: Remove bound session
 ```
+
+---
+
+## 🔂 Re-activation
+
+Activating is not a one-time event. An application activates again whenever it launches, runs on an additional device, or loses its session to a TTL lapse, an operator termination, a revoke, or a key rotation.
+
+| | What happens on a repeat activation |
+| :-- | :-- |
+| **Session token** | A **new** token is minted every time. The server never hands back an existing session. |
+| **`maxSessions`** | Each live session counts. At the cap, activation fails with `CONCURRENT_SESSION_LIMIT` rather than reusing a token. |
+| **`maxIps` / `maxDevices`** | Not re-consumed. An already-registered `(ip, deviceId)` pair takes no additional slot. |
+| **Trial start** | Compare-and-set on first activation only — re-activating never restarts the clock. |
+
+> [!TIP]
+> The SDK guards this for you: `activate()` returns the cached result while the client is already active, without contacting the server. Repeat sessions are something you opt into by constructing another client, not something a normal integration does by accident.
 
 ---
 

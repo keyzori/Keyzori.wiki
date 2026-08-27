@@ -99,21 +99,47 @@ Pick the path that matches what you are doing right now.
 
 ---
 
-## 🔒 The one invariant to remember
+## 🔒 Two credentials, two jobs
 
 ```mermaid
 flowchart LR
-    K["🔑 licenseKey<br/><i>sent once</i>"] -->|POST /v1/activate| S["🎟️ sessionToken<br/><i>bound to IP + deviceId</i>"]
+    K["🔑 licenseKey<br/><i>long-lived secret</i>"] -->|"POST /v1/activate<br/>(every launch, every device)"| S["🎟️ sessionToken<br/><i>short-lived, bound to IP + deviceId</i>"]
     S -->|heartbeat| S
     S -->|usage| S
-    S -->|deactivate| X["✔️ released"]
+    S -->|deactivate / TTL lapse| X["✔️ released"]
+    X -.->|activate again| K
 
     style K fill:#fff3cd,stroke:#d39e00,color:#000
     style S fill:#d1ecf1,stroke:#0c5460,color:#000
     style X fill:#d4edda,stroke:#155724,color:#000
 ```
 
-The license secret is used **once**, to activate. Everything afterwards uses the session token. Keys are stored hashed — a lost secret is rotated, never recovered.
+| | `licenseKey` | `sessionToken` |
+| :-- | :-- | :-- |
+| **Lifetime** | Until revoked or rotated | Minutes — a TTL refreshed by heartbeat |
+| **Sent** | Only on `POST /v1/activate` | On heartbeat, usage, deactivate |
+| **Bound to** | Nothing — usable from any machine you provision it to | A hash of the activation IP + `deviceId` |
+| **Stored** | Hashed. Only `keyPrefix` is ever shown again | Redis, with the license's `sessionRevision` |
+| **If leaked** | Rotate it — the old secret stops working | Useless from another IP/device; expires on its own |
+
+> [!IMPORTANT]
+> The key is **not** consumed by activating. It is your durable credential and is sent again on every new activation — each app launch, each additional device, and any time a session lapses, is terminated, or the license is revoked and restored. The session token exists so the secret stays off the high-frequency path (a heartbeat every ~30s), and so an operator can kill every live session instantly by bumping `sessionRevision`.
+
+<details>
+<summary><b>What happens if I activate a license that is already active?</b></summary>
+
+<br/>
+
+**The server issues a brand-new session token every time.** There is no "return the existing session" path — each successful activation mints a fresh token.
+
+| | Behavior |
+| :-- | :-- |
+| Session slots | Each activation consumes one, counted against `maxSessions`. At the cap you get `CONCURRENT_SESSION_LIMIT`. |
+| Registration slots | **Not** re-consumed. If that exact `(ip, deviceId)` is already registered, no new IP/device slot is taken. |
+| Trial start | Set once, by compare-and-set. Re-activating never restarts a trial. |
+| The SDK | `client.activate()` short-circuits while the client is already active and returns the cached result **without** calling the server — so a normal integration never stacks sessions by accident. |
+
+</details>
 
 ---
 
