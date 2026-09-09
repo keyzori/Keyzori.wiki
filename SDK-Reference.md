@@ -1,6 +1,7 @@
 # 🔧 SDK reference
 
 [![npm](https://img.shields.io/badge/npm-keyzori-CB3837?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/keyzori)
+[![Repository](https://img.shields.io/badge/GitHub-typescript--sdk-181717?style=flat-square&logo=github)](https://github.com/keyzori/typescript-sdk)
 [![ESM](https://img.shields.io/badge/module-ESM-f7df1e?style=flat-square&logo=javascript&logoColor=black)](https://nodejs.org/api/esm.html)
 [![Types](https://img.shields.io/badge/types-included-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 

@@ -1,17 +1,17 @@
 <div align="center">
 
-<img width="800" alt="Keyzori" src="https://raw.githubusercontent.com/lilsnibbi/Keyzori/main/.github/assets/banner.png" />
+<img width="800" alt="Keyzori" src="https://raw.githubusercontent.com/keyzori/Keyzori/main/.github/assets/banner.png" />
 
 # Keyzori Documentation
 
 **A self-hosted license server for software products.**
 
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)](https://github.com/lilsnibbi/Keyzori/blob/main/LICENSE)
-[![Bun](https://img.shields.io/badge/Bun-1.3.14%2B-000000?style=flat-square&logo=bun&logoColor=white)](https://bun.sh)
-[![Image](https://img.shields.io/badge/ghcr.io-keyzori-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/lilsnibbi/Keyzori/pkgs/container/keyzori)
-[![Repository](https://img.shields.io/badge/GitHub-Keyzori-181717?style=flat-square&logo=github)](https://github.com/lilsnibbi/Keyzori)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)](https://github.com/keyzori/Keyzori/blob/main/LICENSE)
+[![Bun](https://img.shields.io/badge/Bun-1.4.2-000000?style=flat-square&logo=bun&logoColor=white)](https://bun.sh)
+[![Image](https://img.shields.io/badge/ghcr.io-keyzori-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/keyzori/Keyzori/pkgs/container/server)
+[![Repository](https://img.shields.io/badge/GitHub-Keyzori-181717?style=flat-square&logo=github)](https://github.com/keyzori/Keyzori)
 
-[Quick start](https://github.com/lilsnibbi/Keyzori#quick-start) · [Deployment](Deployment) · [SDK](SDK-Reference) · [HTTP API](API-Reference) · [CLI](CLI-Reference)
+[Quick start](https://github.com/keyzori/Keyzori#quick-start) · [Deployment](Deployment) · [SDK](SDK-Reference) · [HTTP API](API-Reference) · [CLI](CLI-Reference)
 
 </div>
 

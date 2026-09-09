@@ -3,7 +3,7 @@
 Keyzori reads only `KEYZORI_` variables. Copy `.env.example`, replace the placeholders, and keep the file out of git.
 
 > [!CAUTION]
-> Settings are validated, not defaulted. Startup fails on placeholder or short admin keys, bad URLs, out-of-range numbers, and invalid proxy CIDRs. If it starts, it is configured.
+> Settings are validated. Startup fails when the admin password is missing, URLs are invalid, numbers are out of range, or proxy CIDRs are invalid.
 
 ---
 
@@ -20,11 +20,19 @@ Keyzori reads only `KEYZORI_` variables. Copy `.env.example`, replace the placeh
 
 | Variable | Required | Default | Purpose |
 | :-- | :--: | :-- | :-- |
-| `KEYZORI_ADMIN_API_KEY` | ✅ | — | Your `X-Admin-Key`. **32+ characters**, no placeholders. |
-| `KEYZORI_ADMIN_API_KEYS` | ➖ | Empty | Old keys, comma-separated, so you can rotate without downtime. |
+| `KEYZORI_ADMIN_PASS` | ✅ | — | Password accepted through the `X-Admin-Key` header. |
 
 > [!WARNING]
 > Only the `/admin/*` routes need this. Keep it out of client apps and logs.
+
+## 🐳 Compose
+
+These variables configure the provided Compose files rather than the server process itself.
+
+| Variable | Required | Default | Purpose |
+| :-- | :--: | :-- | :-- |
+| `KEYZORI_POSTGRES_PASS` | ✅ | — | URL-safe password shared by the server and PostgreSQL service. |
+| `KEYZORI_PORT` | ➖ | `3000` | Host port bound on `127.0.0.1`. |
 
 ## 📊 Retention
 

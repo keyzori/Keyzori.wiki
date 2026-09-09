@@ -249,13 +249,13 @@ Create a customer and a lifetime license, activate it, heartbeat, then release i
 ```bash
 # 1. Create a customer. Copy its id.
 curl --fail-with-body https://licenses.example.com/admin/customers \
-  -H "X-Admin-Key: $KEYZORI_ADMIN_API_KEY" \
+  -H "X-Admin-Key: $KEYZORI_ADMIN_PASS" \
   -H "Content-Type: application/json" \
   --data '{"email":"customer@example.com","name":"Example Customer"}'
 
 # 2. Create a license. Copy the licenseKey.
 curl --fail-with-body https://licenses.example.com/admin/licenses \
-  -H "X-Admin-Key: $KEYZORI_ADMIN_API_KEY" \
+  -H "X-Admin-Key: $KEYZORI_ADMIN_PASS" \
   -H "Content-Type: application/json" \
   --data '{"customerId":"CUSTOMER_ID","type":"lifetime","maxDevices":1,"maxSessions":1}'
 

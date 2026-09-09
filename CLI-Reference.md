@@ -3,11 +3,11 @@
 The CLI is part of the `keyzori` binary.
 
 > [!IMPORTANT]
-> It talks to PostgreSQL and Redis directly, not through the HTTP API. It does not need `KEYZORI_ADMIN_API_KEY`.
+> It talks to PostgreSQL and Redis directly, not through the HTTP API. It does not need `KEYZORI_ADMIN_PASS`.
 
 ```bash
 keyzori admin --help
-docker compose --file dev.docker-compose.yml exec server keyzori admin --help
+docker compose exec server keyzori admin --help
 ```
 
 `KEYZORI_DATABASE_URL` and `KEYZORI_REDIS_URL` are needed to run a command. `--help` opens no connections.

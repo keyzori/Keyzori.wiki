@@ -13,14 +13,14 @@
 
 ```powershell
 Copy-Item .env.example .env
-docker compose --file dev.docker-compose.yml up --build -d
-docker compose --file dev.docker-compose.yml exec server keyzori admin --help
+docker compose up -d
+docker compose exec server keyzori admin --help
 ```
 
 > [!IMPORTANT]
-> Set `KEYZORI_POSTGRES_PASSWORD` and `KEYZORI_ADMIN_API_KEY` in `.env` first. Generate them separately — do not reuse one value.
+> Set `KEYZORI_POSTGRES_PASS` and `KEYZORI_ADMIN_PASS` in `.env` first. Generate them separately — do not reuse one value.
 
-Dev Compose builds locally and binds to `127.0.0.1:3000`. PostgreSQL and Redis stay on the private network.
+Compose uses the published image and binds it to `127.0.0.1:3000`. PostgreSQL and Redis stay on the private network. Add `--build` to build the checked-out source locally.
 
 You get this hardening by default:
 
@@ -34,15 +34,15 @@ You get this hardening by default:
 Pull the published image and put a TLS reverse proxy in front of port `3000`:
 
 ```powershell
-docker compose --file prod.docker-compose.yml pull
-docker compose --file prod.docker-compose.yml up -d
+docker compose pull
+docker compose up -d
 ```
 
 ### CLI inside the container
 
 ```powershell
-docker compose --file dev.docker-compose.yml exec server keyzori admin customers list
-docker compose --file dev.docker-compose.yml exec server keyzori admin licenses list
+docker compose exec server keyzori admin customers list
+docker compose exec server keyzori admin licenses list
 ```
 
 ---
@@ -139,62 +139,43 @@ A multi-stage build using pinned Bun and distroless bases, a frozen lockfile, an
 
 1. the compiled `keyzori` binary
 2. the SQL migrations
-3. `LICENSE` and `NOTICE`
+3. `LICENSE`
 
 ### Tags
 
 | Tag | Published |
 | :-- | :-- |
-| `ghcr.io/lilsnibbi/keyzori:v<version>` | Every release |
-| `ghcr.io/lilsnibbi/keyzori:latest` | Stable releases only |
-| `ghcr.io/lilsnibbi/keyzori:canary` | Every green commit on `main` |
+| `ghcr.io/keyzori/server:canary` | Every successful `main` release workflow |
+| `ghcr.io/keyzori/server:latest` | Stable releases only |
+| `ghcr.io/keyzori/server:<version>` | Stable releases only |
+| `ghcr.io/keyzori/server:v<version>` | Stable releases only |
 
 ---
 
 ## 🚀 Publishing a version
 
-Set the same SemVer version in the root, server, and SDK `package.json`, commit it to `main`, then tag it with a `v` prefix:
-
-```powershell
-$releaseTag = "v1.1.0"
-git tag -a $releaseTag -m $releaseTag
-git push origin main
-git push origin $releaseTag
-```
-
-The tag starts the Release workflow.
+Release Please maintains a release pull request from conventional commits. Review its generated version and changelog, then merge it into `main`.
 
 > [!NOTE]
-> It rejects tags that do not match the package version, or whose commit is not on `main`. It writes a GitHub Release from the commits and PRs since the last one. It never creates commits.
+> The merge creates the immutable `vX.Y.Z` tag and GitHub Release before the image is built and published. The TypeScript SDK is versioned and released independently from [`keyzori/typescript-sdk`](https://github.com/keyzori/typescript-sdk).
 
 | Tag | Publishes | Moves `:latest` |
 | :-- | :-- | :--: |
 | `v1.1.0` | `:v1.1.0` | ✅ |
-| `v1.1.0-rc.1` | `:v1.1.0-rc.1` | ❌ |
+| Other `main` commits | `:canary` | ❌ |
 
 <details>
 <summary><b>Re-running a tag</b></summary>
 
 <br/>
 
-Open **Actions → Release → Run workflow** and enter the existing `v`-prefixed tag. It must already exist.
+Open **Actions → Release → Run workflow**. The workflow detects whether the selected `main` commit already has its matching release tag; otherwise it republishes `canary`.
 
 </details>
-
-<details>
-<summary><b>Image-size gate</b></summary>
-
-<br/>
-
-CI compares the image against the old dual-binary `v0.2.1-test.2` baseline and fails unless it is at least 35% smaller. Both sizes appear in the workflow summary.
-
-</details>
-
----
 
 ## ⚡ Native binary
 
-`bun run build:server` produces `apps/server/dist/keyzori` (`keyzori.exe` on Windows), the migrations, and the legal notices.
+`bun run build` produces `dist/keyzori` (`dist/keyzori.exe` on Windows), the migrations, and the license.
 
 > [!WARNING]
 > Ship the whole `dist` directory, and only to the same OS and CPU architecture you built on. Then run `keyzori serve`.

@@ -77,7 +77,7 @@ Verified webhooks are queued, deduplicated by event ID, and processed in the bac
 
 ## 📦 The image
 
-A multi-stage build installs locked dependencies, then copies `keyzori`, the migrations, and the legal notices into a pinned non-root distroless image. Compose runs it read-only with all capabilities dropped.
+A multi-stage build installs locked dependencies, then copies `keyzori`, the migrations, and `LICENSE` into a pinned non-root distroless image. Compose runs it read-only with all capabilities dropped.
 
 > [!NOTE]
 > The runtime image contains no Bun and no `node_modules`.

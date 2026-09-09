@@ -62,7 +62,7 @@ Detailed activity is pruned after `KEYZORI_EVENT_RETENTION_DAYS`. Lifetime total
 
 | Secret | How |
 | :-- | :-- |
-| 🔐 Admin key | Put the new one in `KEYZORI_ADMIN_API_KEY` and the old one in `KEYZORI_ADMIN_API_KEYS` until clients catch up. |
+| 🔐 Admin password | Replace `KEYZORI_ADMIN_PASS`, restart the server, and update administrative clients together. |
 | 🔑 License key | Use the rotate action. The new key is shown once and every session is dropped. |
 | 💳 Stripe webhook secret | Change it in Stripe and Keyzori together, so verification is never skipped. |
 
