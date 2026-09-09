@@ -12,19 +12,21 @@ Four types share one record. Pick one at creation and switch later without rebui
 
 | | Type | Needs | Behavior |
 | :--: | :-- | :-- | :-- |
-| ♾️ | **`lifetime`** | Nothing | Valid until you revoke it. |
+| ♾️ | **`lifetime`** | No type-specific fields | No time-based expiry. Revocation, allowlists, and registration/session limits still apply. |
 | 📅 | **`subscription`** | A future `expiresAt` | Expires then. Renew by hand or from Stripe. |
 | 📊 | **`metered`** | At least one active meter | Activation and heartbeat are free. Only usage calls spend. |
-| ⏳ | **`trial`** | A positive `trialDurationMinutes` | Starts on first activation. Switching a license to `trial` starts a fresh one. |
+| ⏳ | **`trial`** | A positive `trialDurationMinutes` | A newly created trial starts on its first successful activation. Converting another type to trial starts a fresh trial immediately at conversion. |
 
 > [!TIP]
-> Changing type keeps the key, customer, metadata, limits, allowlists, and registered devices. The old type's settings are parked as a draft, so switching back costs nothing.
+> Changing only the type preserves the key, customer, metadata, limits, allowlists, and registrations. Former type settings are saved in `typeDrafts`, but switching back must still meet the destination type's rules. For example, an expired subscription draft needs a new future expiry. Existing meter data is retained; conversion does not reset its balance.
 
 ---
 
 ## 🚦 Status
 
 Every license has one status.
+
+Status checks manual revocation first, then billing revocation, then subscription/trial expiry. `active` describes those checks only: an active license can still be rejected by an allowlist or a full registration/session limit, and an empty meter can still reject usage.
 
 ```mermaid
 flowchart TD
@@ -79,6 +81,10 @@ Allowlists flip once you add an entry:
 
 Sessions are opaque tokens in Redis, tied to the activation IP and `deviceId`, and extended by heartbeat. Rotating or revoking a license drops them all.
 
+`maxIps` counts distinct registered IP addresses; `maxDevices` counts distinct registered device IDs. A stored registration pairs the two. The same device on a new network may need another IP slot without using another device slot. Registrations persist after deactivation and do not expire with a session. Remove stale registrations explicitly through the CLI or admin API.
+
+Device allowlists must contain the exact device ID sent by the application. Read the actual value from the protected access view after an attempt.
+
 ---
 
 ## 📊 Meters
@@ -127,10 +133,12 @@ Keyzori re-reads Stripe after every relevant webhook, so retries and out-of-orde
 
 | Stripe state | Access |
 | :-- | :--: |
-| `active` | ✅ |
-| `trialing` | ✅ |
+| `active` with a future paid-through time | ✅ |
+| `trialing` with a future paid-through time | ✅ |
 | `past_due`, still paid through | ✅ |
 | Anything terminal or unpaid | ❌ Billing revocation |
+
+A missing or elapsed paid-through time also blocks access. For subscriptions with multiple items, Keyzori uses the earliest item period end. Normal license policy and manual revocation still apply.
 
 Switching the license to another type unlinks it after you confirm. The Stripe subscription is never touched.
 

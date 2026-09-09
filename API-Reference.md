@@ -9,7 +9,7 @@ Three families of routes.
 | 🔐 Admin | `/admin/*` | You | `X-Admin-Key` |
 
 > [!CAUTION]
-> The `/admin/*` routes are yours alone. Your customers never get admin credentials or license secrets. These routes expose private customer, access, and billing data — lock them down at the network layer as well.
+> Keep `/admin/*` credentials with the instance operator. Customers receive only the license keys intended for their applications. Admin routes expose private customer, access, and billing data, so restrict access at the network layer as well.
 
 > [!TIP]
 > When `KEYZORI_OPENAPI_ENABLED=true`, browse the API at `/docs` and fetch the spec from `/docs/openapi.json`.
@@ -24,12 +24,27 @@ Three families of routes.
 | :-- | :-- |
 | Content type | `application/json` |
 | Admin auth | `X-Admin-Key` on every `/admin/*` request |
-| The key | **Only `/v1/activate` takes a `licenseKey`.** Everything else takes `sessionToken` + the same `deviceId`. |
+| Runtime credentials | Only `/v1/activate` takes a `licenseKey`. The other three runtime routes take `sessionToken` + the same `deviceId`. Admin routes use `X-Admin-Key`. |
 | Timestamps | ISO 8601 |
 | Limits | `0` to `2147483647`. `0` means unlimited. |
-| Errors | `{ "error": "message", "code": "STABLE_CODE" }` |
-| Rate limits | `429` with `Retry-After` and code `RATE_LIMITED`. Budgets are per endpoint, so usage calls cannot starve heartbeats. |
+| Errors | Runtime and admin errors generally use `{ "error": "message", "code": "STABLE_CODE" }`. Stripe intake has its own response format, described below. |
+| Rate limits | `429` with `Retry-After` and code `RATE_LIMITED`. Runtime caller budgets are per endpoint, with an additional shared per-IP ceiling. |
 | Caching | Responses are non-cacheable and carry strict security headers. |
+
+Replace path placeholders such as `:id` with the actual resource ID. URL-encode IP addresses, device IDs, and meter names used in path segments. Request objects reject unknown fields; PATCH requests need at least one accepted field. `metadata` is a JSON object and an update replaces that whole object rather than merging individual keys.
+
+| Input | Accepted size or range |
+| :-- | :-- |
+| `licenseKey`, HTTP `deviceId`, meter name, `eventId`, resource ID | 1–128 characters |
+| `sessionToken` | 32–512 characters; always use the token returned by the server |
+| Customer `name` | 1–200 characters, nonblank after trimming |
+| Customer `email` | Valid email, at most 254 characters |
+| Operator `reason` | 1–500 characters, nonblank after trimming |
+| `units`, `trialDurationMinutes` | Integers from 1 to 2147483647 |
+| Meter `balance`, `maxIps`, `maxDevices`, `maxSessions` | Integers from 0 to 2147483647; only the three `max*` fields use 0 for unlimited |
+| `delta` | Nonzero integer from -2147483647 to 2147483647; resulting balance must remain in range |
+
+Clients send a stable device ID themselves. Device allowlists must use the exact value sent over HTTP.
 
 ---
 
@@ -65,9 +80,9 @@ flowchart LR
 | 5 | `POST /v1/deactivate` | `sessionToken` + `deviceId`. Frees the session now. |
 
 > [!IMPORTANT]
-> `deviceId` must be identical on every call, and the source IP must not change. Both are part of the binding. A mismatch returns `SESSION_INVALID_OR_EXPIRED`.
+> `deviceId` and source IP must match the activation binding. A mismatch on heartbeat or usage returns `SESSION_INVALID_OR_EXPIRED`. Deactivation still returns success for an absent or nonmatching session, but it does not remove a session whose binding does not match.
 
-When the session expires, the next call returns `403 SESSION_INVALID_OR_EXPIRED`. Activate again with the key. This is routine, not an error — it also happens after a revoke, a rotation, or a terminate-sessions call.
+After expiry, heartbeat or usage returns `403 SESSION_INVALID_OR_EXPIRED`. A new activation can recover from a timeout or terminated session if the license still allows access. A revoked license remains blocked, and a rotated license requires its new key. Deactivation is idempotent and returns success even when the session is already absent.
 
 <details>
 <summary><b>One-shot clients</b> — scripts, cron jobs, serverless functions</summary>
@@ -82,7 +97,7 @@ Reporting a single usage event takes three calls: activate → usage → deactiv
 </details>
 
 > [!CAUTION]
-> Keyzori does not do TLS — your reverse proxy does. Over plain `http://`, both the key and the token are readable on the wire, and IP binding will not stop someone sharing the client's egress IP. The SDK refuses non-loopback `http://`. A direct HTTP client has no such guard.
+> Keyzori does not do TLS — your reverse proxy does. Over plain `http://`, both the key and the token are readable on the wire, and IP binding will not stop someone sharing the client's egress IP. Clients must reject non-loopback `http://` endpoints.
 
 ### 🔓 `POST /v1/activate`
 
@@ -171,6 +186,8 @@ Spends whole units from a meter.
 
 `eventId` must be unique per license.
 
+Usage is valid only for a `metered` license. It refreshes the Redis session TTL before checking license policy and spending, but returns no TTL field. Keep sending heartbeats and track session lifetime from activation and heartbeat responses. Save the event ID before sending the request, and reuse it if a timeout leaves the result uncertain.
+
 | Call | Result |
 | :-- | :-- |
 | Same meter, units, and ID again | ✅ The original result, no second debit |
@@ -239,9 +256,13 @@ Missing or wrong gets `401`:
 { "error": "Unauthorized", "code": "UNAUTHORIZED" }
 ```
 
+For admin routes, a missing customer/license commonly returns 404 with `INVALID_REQUEST`, and a conflicting change commonly returns 409 with `INVALID_REQUEST`. Check HTTP status and the message together; not every admin failure has a distinct code. Stripe integration additionally uses codes such as `LICENSE_TYPE_INVALID` (422), `LICENSE_ALREADY_LINKED` (409), `SUBSCRIPTION_ALREADY_LINKED` (409), and `SUBSCRIPTION_PERIOD_MISSING` (422).
+
 ### 🎬 Full example
 
 Create a customer and a lifetime license, activate it, heartbeat, then release it.
+
+These commands use Bash, not PowerShell. Set `KEYZORI_ADMIN_PASS` securely in the shell first. Replace `CUSTOMER_ID`, `lic_FULL_SECRET`, and `SERVER_ISSUED_TOKEN` with values returned by the preceding requests. Send heartbeat before the 45-second session expires; copying the steps slowly can require a new activation.
 
 > [!WARNING]
 > Save the one-time `licenseKey` somewhere safe, and keep production secrets out of shell history.
@@ -332,6 +353,8 @@ Fields: `id`, `email`, `name`, `metadata`, `createdAt`, `updatedAt`. Email is no
 
 ### Status
 
+The license response contains a nested `status` object. For example, the following is the value of `license.status`, not the entire license response:
+
 ```json
 {
   "status": "revoked",
@@ -343,6 +366,10 @@ Fields: `id`, `email`, `name`, `metadata`, `createdAt`, `updatedAt`. Email is no
 | :-- | :-- |
 | `status` | `active`, `expired`, `revoked` |
 | `reason` | `manual_revocation`, `billing_revocation`, `subscription_expired`, `trial_expired`, `null` |
+
+Create, get, update, renew, revoke, restore, and rotate return a license object. Its fields are `id`, `keyPrefix`, `customerId`, `type`, the three `max*` limits, `trialDurationMinutes`, `trialStartedAt`, `metadata`, `expiresAt`, `typeDrafts`, `manualRevokedAt`, `manualRevocationReason`, `billingRevokedAt`, `status`, `createdAt`, and `updatedAt`. Create and rotate add `licenseKey`. Dates without a value are `null`; serialized dates are ISO timestamps. Customer and license list routes return JSON arrays without a pagination envelope.
+
+PATCH can change `customerId`, `type`, limits, metadata, and the fields appropriate to the destination type. Supply only that type's expiry, trial, or meter settings. Switching back to a subscription requires a future expiry, even if its saved draft has expired. A Stripe-linked subscription's expiry cannot be edited manually while linked. Restoring manual access does not clear billing revocation or extend an expired license.
 
 ### Routes
 
@@ -366,6 +393,10 @@ Fields: `id`, `email`, `name`, `metadata`, `createdAt`, `updatedAt`. Email is no
 
 > [!CAUTION]
 > Slots and allowlists are separate. An empty allowlist allows everything; the first entry makes it restrictive, and the response says so. Freeing a slot does not change an allowlist.
+
+The access response has five arrays: `allowedIps`, `allowedDevices`, `registeredDevices`, `attemptedIps`, and `attemptedDevices`. Registrations contain the `(ip, deviceId)` pair and creation/last-seen timestamps. Attempts contain `value`, `attemptCount`, `firstAttemptedAt`, and `lastAttemptedAt` within the activity retention window. IP allowlists accept individual IPv4/IPv6 addresses, not CIDR ranges.
+
+Adding an allowlist entry returns `{ entry, restrictionEnabled, warning }`. Here `restrictionEnabled: true` means this operation changed an empty list into a restrictive list; it is not the current on/off state for every response. Removing an allowlist entry returns the JSON boolean `true` or `false`, not 204. Removing the last entry allows all values in that dimension again, subject to registration limits.
 
 | Route | Does |
 | :-- | :-- |
@@ -393,7 +424,7 @@ Fields: `id`, `email`, `name`, `metadata`, `createdAt`, `updatedAt`. Email is no
 | `POST /admin/licenses/:id/meters/:name/actions/adjust` | `{ "delta": -5, "reason": "correction" }`. Cannot be zero. |
 | `GET /admin/licenses/:id/usage-ledger?meter=exports` | Every create, spend, top-up, adjustment, and archive. |
 
-Entries carry `eventId`, `kind`, `delta`, `balanceBefore`, `balanceAfter`, `reason`, `createdAt`.
+Meter routes return `{ id, licenseId, name, balance, archivedAt, createdAt, updatedAt }`, or an array of those objects for list. Creating a meter returns 200. Ledger entries carry `id`, `licenseId`, `meterId`, `eventId`, `kind`, `delta`, `balanceBefore`, `balanceAfter`, `reason`, and `createdAt`; the ledger endpoint returns an array. Operator entries use an `operator:` event ID, and consume entries have `reason: null`. Archived names cannot be reused or unarchived through this API.
 
 > [!NOTE]
 > For app usage, the ledger `eventId` is a SHA-256 hash, not the value you sent.
@@ -407,7 +438,9 @@ Entries carry `eventId`, `kind`, `delta`, `balanceBefore`, `balanceAfter`, `reas
 | `GET /admin/activity` | Detailed events, newest first. |
 | `GET /admin/statistics` | Lifetime totals, minute buckets, recent events. |
 
-Both take `licenseId`, `customerId`, `type`, `from`, `to`, and `limit`. Dates are ISO 8601; `limit` is 1–1000.
+Both take `licenseId`, `customerId`, `type`, `from`, `to`, and `limit`. `type` is an activity event name such as `license.activation_rejected`, not a license type. Use ISO timestamps for dates. `limit` defaults to 100 and accepts 1–1000; it limits detailed/recent events, not totals or buckets.
+
+`/admin/activity` returns an array. `/admin/statistics` returns `{ totals, buckets, recent }`. Date filters apply to buckets and recent events; totals remain lifetime counts. For aggregate scope, `licenseId` takes precedence over `customerId`; omit both for global totals. Heartbeats contribute to counters and minute buckets but are not stored as individual detailed events. Retention prunes detailed events and buckets, not totals.
 
 Events cover customer and license changes, activation attempts and outcomes, heartbeats, deactivation, meter changes, usage, and Stripe.
 
@@ -433,11 +466,17 @@ A link record shows the subscription and customer IDs, status, paid-through time
 
 | Stripe state | Access |
 | :-- | :--: |
-| `active` | ✅ |
-| `trialing` | ✅ |
+| `active`, with a future paid-through time | ✅ |
+| `trialing`, with a future paid-through time | ✅ |
 | `past_due`, still paid through | ✅ |
 | Cancelling at period end, before that time | ✅ |
 | Terminal or unpaid | ❌ Billing revocation |
+
+`paidThrough` is the earliest current-period end among the subscription's items. Missing or elapsed periods block access too. `incomplete`, `incomplete_expired`, `paused`, `unpaid`, and `canceled` do not grant access. Other license policy still applies.
+
+Link and sync return `{ link, license }`; sync returns `null` if no link exists. Their license object is the stored license shape with its session revision removed, not the normal admin license presentation with a derived `status` object. Unlink returns a boolean. `GET .../stripe` returns the link object or `null`.
+
+Webhook success is `200 { "received": true, "duplicate": false, "eventId": "evt_..." }`; duplicates set `duplicate` to `true`. Missing or invalid signatures return `400 { "received": false, "error": "..." }`. Storage/acceptance failures return 500 with the same failure shape. A 200 acknowledges durable intake; access updates happen in the background.
 
 > [!WARNING]
 > A manual revocation always wins. A recovered payment clears only the Stripe one.
@@ -448,4 +487,4 @@ Keyzori builds no Checkout sessions, customer portals, claim flows, or end-user 
 
 ## ➡️ Related
 
-[SDK reference](SDK-Reference) · [CLI reference](CLI-Reference) · [Licensing model](Licensing-Model) · [Runtime flow](Runtime-Flow)
+[CLI reference](CLI-Reference) · [Licensing model](Licensing-Model) · [Runtime flow](Runtime-Flow)

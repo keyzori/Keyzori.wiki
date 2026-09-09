@@ -31,7 +31,7 @@ flowchart LR
 1. Use `keyzori admin` or the `/admin/*` API.
 2. Create a **`Customer`**, then a **`License`** of one of the [four types](Licensing-Model#-license-types).
 3. Copy the `licenseKey`. It is shown **once** — after that you see only `keyPrefix`.
-4. For `metered`, add meters. For a Stripe subscription, link it.
+4. For `metered`, include at least one meter when creating the license; add others later if needed. For Stripe, create a `subscription` license and link the existing Stripe subscription through the admin API.
 5. Get the key to the app securely.
 
 > [!IMPORTANT]
@@ -43,20 +43,20 @@ flowchart LR
 
 | Step | Call | Notes |
 | :--: | :-- | :-- |
-| 1 | Set a stable `deviceId` | The SDK derives one from the host if you skip this. |
-| 2 | `activate()` | The server checks status, expiry, allowlists, slots, and session count, then returns a token. |
-| 3 | Heartbeat | Automatic. **The key is not sent again.** |
-| 4 | `consume({ meter, units, eventId })` | Explicit. Safe to retry. |
-| 5 | `deactivate()` | Frees the session now. |
+| 1 | Set a stable `deviceId` | Keep it stable for the machine or installation. |
+| 2 | `POST /v1/activate` | The server checks status, expiry, allowlists, slots, and session count, then returns a token. |
+| 3 | `POST /v1/heartbeat` | Send it before the session TTL expires. **The key is not sent again.** |
+| 4 | `POST /v1/usage` | Only for `metered` licenses. Retry the same action with the same event ID to avoid a second charge. |
+| 5 | `POST /v1/deactivate` | Frees the session now. |
 
 > [!NOTE]
-> If the app crashes, the session expires on its own after 45 seconds.
+> If the app crashes, the session expires within 45 seconds of its last server refresh. On fatal licensing/session errors, stop licensed work. Recovery requires a new session and a license that still permits activation.
 
 ---
 
 ## 📊 Watching and adjusting
 
-Every action updates lifetime totals. Detailed records are kept for the retention window and available through the [activity and statistics APIs](API-Reference#-activity-and-statistics).
+Recorded events update lifetime totals. Heartbeats are counted in totals and minute buckets rather than stored individually. Detailed records and buckets are kept for the retention window and available through the [activity and statistics APIs](API-Reference#-activity-and-statistics). Activity recording is best effort, so use the transactional usage ledger for billing disputes rather than assuming telemetry is a complete financial record.
 
 ### What you can change at any time
 
@@ -80,4 +80,4 @@ Slot and session limits gate *new* registrations and activations. Lowering `maxD
 
 ## ➡️ Related
 
-[Licensing model](Licensing-Model) · [Runtime flow](Runtime-Flow) · [SDK reference](SDK-Reference)
+[Licensing model](Licensing-Model) · [Runtime flow](Runtime-Flow) · [API reference](API-Reference)

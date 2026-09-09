@@ -5,7 +5,7 @@ One image. One compiled binary. Three ways to run it.
 | Command | Does |
 | :-- | :-- |
 | `keyzori serve` | Runs the API, applies migrations, prunes activity, syncs Stripe if configured. |
-| `keyzori admin ...` | Operator commands, straight against PostgreSQL — not through the HTTP API. |
+| `keyzori admin ...` | Operator commands against PostgreSQL and Redis, without calling the HTTP API. It does not apply migrations. |
 | `keyzori healthcheck` | Hits the server's readiness endpoint. |
 
 ---
@@ -36,7 +36,7 @@ flowchart LR
 ## 🧱 Layers
 
 > [!IMPORTANT]
-> Layers do not cross. A domain file importing Drizzle, Redis, Elysia, or Commander is a bug.
+> Dependencies must follow the layer boundaries. Domain code defines the licensing rules and storage contracts without importing Drizzle, Redis, Elysia, or Commander. Application services use those contracts; the composition layer supplies real implementations.
 
 | Layer | Does | Cannot import |
 | :-- | :-- | :-- |
@@ -49,10 +49,12 @@ flowchart LR
 
 ## 💾 Storage
 
-PostgreSQL holds detailed activity for the retention window, lifetime counters, and minute buckets for heartbeat traffic.
+PostgreSQL stores customers, hashed license keys, policies, allowlists, registrations, meter balances and their ledger, activity, and Stripe link/webhook state. Redis stores sessions and rate-limit counters. Losing Redis does not erase licenses or meter balances, but it invalidates sessions.
+
+Activity uses detailed records, lifetime counters, and minute buckets. Heartbeats update totals and buckets without adding one detailed record per heartbeat. Detailed records and buckets are pruned at startup and daily according to the retention setting.
 
 > [!CAUTION]
-> Activity payloads never carry the full key, a raw IP, or a raw device ID. Exact values appear only in the per-license access view.
+> Public admin activity responses remove IP and device fields, but the underlying PostgreSQL activity records can retain those identifiers for the protected per-license access view. Treat database access and backups as sensitive. Secret redaction is a safeguard, not permission to put credentials into metadata or operator reasons.
 
 | Operation | How | Guarantee |
 | :-- | :-- | :-- |
@@ -77,10 +79,10 @@ Verified webhooks are queued, deduplicated by event ID, and processed in the bac
 
 ## 📦 The image
 
-A multi-stage build installs locked dependencies, then copies `keyzori`, the migrations, and `LICENSE` into a pinned non-root distroless image. Compose runs it read-only with all capabilities dropped.
+A multi-stage build installs locked dependencies, then copies `keyzori`, the migrations, and `LICENSE` into a non-root distroless base pinned by digest. The Bun builder is pinned by version tag. Compose runs the server read-only with all capabilities dropped.
 
 > [!NOTE]
-> The runtime image contains no Bun and no `node_modules`.
+> The runtime image has no separate Bun executable or `node_modules`. The compiled executable includes the runtime it needs.
 
 ---
 

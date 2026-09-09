@@ -12,6 +12,12 @@ docker compose exec server keyzori admin --help
 
 `KEYZORI_DATABASE_URL` and `KEYZORI_REDIS_URL` are needed to run a command. `--help` opens no connections.
 
+Run source commands from the repository root using `bun run cli -- customers list`, or replace that example's command with another below. For a compiled executable, use `./dist/keyzori admin ...` on Linux/macOS or `.\dist\keyzori.exe admin ...` in PowerShell. The shorter `keyzori admin` form assumes the executable is on `PATH`, as it is inside the container.
+
+The multiline examples below use Bash (`\` continues a line). PowerShell uses a backtick for line continuation, or you can put the entire command on one line. Replace `<customer-id>`, `<license-id>`, and `<device-id>` including their angle brackets; they are placeholders, not literal shell arguments.
+
+Commands print JSON on success and exit nonzero on failure. The CLI accesses the same database and Redis as the server; it is an administrator tool even without an HTTP admin key. It does not apply migrations. Initialize the database using the matching server release before running commands. Deletes take effect immediately without an interactive confirmation prompt.
+
 **Jump to:** [Customers](#-customers) · [Licenses](#-licenses) · [Access](#-access-and-sessions) · [Meters](#-meters)
 
 ---
@@ -88,12 +94,18 @@ keyzori admin licenses create \
 
 ### Options
 
+For `licenses create`, `--customer-id` is required and `--type` defaults to `lifetime`. The HTTP API instead requires an explicit `type`. All three limits default to 0 (unlimited).
+
 | Flag | Sets |
 | :-- | :-- |
 | `--max-ips` | IP slots. `0` is unlimited. |
 | `--max-devices` | Device slots. `0` is unlimited. |
 | `--max-sessions` | Concurrent sessions. `0` is unlimited. |
 | `--metadata` | JSON your app can read. |
+
+Create and update also accept `--customer-id`, `--type`, `--expires-at`, `--trial-duration-minutes`, repeatable `--meter name=balance`, and `--meter-reason`. These must match the selected license type. `--metadata` replaces the whole metadata object. Limits and balances are integers from 0 to 2147483647; trial durations and top-ups must be positive. Operator reasons must be nonblank and at most 500 characters.
+
+Update additionally exposes `--clear-expires-at` and `--unlink-stripe`. `--clear-expires-at` cannot be combined with `--expires-at`; a subscription still requires an expiry, and other types reject expiry fields, so normal type conversion should omit expiry flags instead. The help text lists this flag, but it is not a way to create a perpetual subscription.
 
 > [!WARNING]
 > Only `create` and `rotate` print the full key. Save it right away — `list` and `get` show only `keyPrefix`, and the secret cannot be recovered.
@@ -114,11 +126,15 @@ keyzori admin licenses delete <license-id>
 > [!NOTE]
 > Moving a Stripe-linked license off `subscription` needs `--unlink-stripe`. Only the local link goes; Stripe is untouched.
 
+`restore` clears manual revocation only; it does not extend expiry or clear billing revocation. `renew` applies only to an unlinked subscription with a future expiry. CLI license output uses a string `status` and a separate `statusReason`; HTTP responses group those under `status: { status, reason }`.
+
 ---
 
 ## 🔐 Access and sessions
 
 Allowlists and registered slots are [different things](Licensing-Model#registrations-and-allowlists-are-different-things).
+
+Use the exact device ID sent by the application as the device allowlist value. IP entries must be individual IPv4/IPv6 addresses, not CIDRs.
 
 ```bash
 keyzori admin licenses access show <license-id>
@@ -164,6 +180,8 @@ keyzori admin licenses meters ledger <license-id> --meter exports
 | `adjust` | Applies a signed change |
 | `archive` | Retires it; further spending is rejected |
 | `ledger` | Read-only history |
+
+The CLI has no commands for Stripe linking/synchronization or the activity/statistics endpoints. Use the authenticated [HTTP API](API-Reference) for those operations.
 
 ---
 

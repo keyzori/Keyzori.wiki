@@ -1,23 +1,23 @@
 # 🩺 Troubleshooting
 
-Find your symptom, then the fix.
+Start with the error message/code and the relevant section below. For a source checkout, these checks do not need live PostgreSQL or Redis:
 
 ```powershell
 bun run typecheck
 bun run test
 bun run db:check
-$env:KEYZORI_LIVE_TEST_ENABLED="true"
-bun run test:live
 ```
+
+`bun run db:check` validates migration files; it does not confirm that a live database has those migrations applied. Live integration tests write test data and require disposable PostgreSQL and Redis services. Do not run them against production just to investigate a problem. See [Configuration](Configuration#compose-and-test-variables) for the opt-in variables.
 
 | Symptom | Go to |
 | :-- | :-- |
 | Server will not start | [Startup](#-startup) |
 | Activation refused | [Activation is rejected](#-activation-is-rejected) |
-| Session dies too soon | [Sessions expiring](#-sessions-expiring) |
+| Session dies too soon | [Sessions expiring](#sessions-expiring) |
 | Usage calls fail | [Usage fails](#-usage-fails) |
 | Stripe is out of sync | [Stripe](#-stripe) |
-| Migration will not apply | [Migrations](#-migrations) |
+| Migration will not apply | [Migrations](#migrations) |
 
 ---
 
@@ -42,7 +42,7 @@ Set both `KEYZORI_STRIPE_SECRET_KEY` and `KEYZORI_STRIPE_WEBHOOK_SECRET`, or nei
 
 - Check the URL, credentials, TLS, DNS, and firewall.
 - Inside a container, `localhost` means that container.
-- `/ready` returns `503` when either one is down.
+- Once the server is listening, `/ready` returns `503` when either dependency is unavailable. An initial connection or migration failure can stop startup before any HTTP route exists.
 - Make sure the `drizzle` directory sits next to the binary.
 
 </details>
@@ -58,7 +58,7 @@ Leave proxy trust off unless requests can only arrive through your proxies. When
 
 ---
 
-## 🔑 Licenses and SDK
+## 🔑 Licenses and sessions
 
 ### 🚫 Activation is rejected
 
@@ -69,12 +69,12 @@ Read the error code:
 | `LICENSE_INVALID` / `LICENSE_REVOKED` / `LICENSE_EXPIRED` | Check the key and the status. |
 | `IP_NOT_ALLOWED` / `DEVICE_NOT_ALLOWED` | Check the allowlists. |
 | `IP_REGISTRATION_LIMIT` / `DEVICE_REGISTRATION_LIMIT` | Free a slot or raise the limit. |
-| `CONCURRENT_SESSION_LIMIT` | Terminate sessions or wait 45 seconds. |
+| `CONCURRENT_SESSION_LIMIT` | Stop unwanted clients or explicitly terminate their sessions. A session expires within 45 seconds of its last refresh; a client that keeps heartbeating will not release its slot just because you wait. |
 
 > [!TIP]
 > Type and policy changes apply on the next activation or heartbeat. Nothing to restart.
 
-### ⏱️ Sessions expiring
+### Sessions expiring
 
 Heartbeat, usage, and deactivate need the token from activation, the same `deviceId`, and the same source IP.
 
@@ -84,9 +84,9 @@ A session dies on any of these:
 - 🔑 a key rotation
 - 🛑 a terminate-sessions call
 - ⚡ Redis loss
-- ⏳ a missed 45-second heartbeat
+- ⏳ no successful server refresh within the 45-second TTL
 
-Fix the cause, then activate again.
+Send heartbeats before the 45-second TTL expires. After a fatal session or license error, stop protected application work, fix the cause, and establish a new session. A revoked license must be restored; a rotated key must be replaced.
 
 ### 📊 Usage fails
 
@@ -139,16 +139,14 @@ Call `POST /admin/licenses/:id/actions/sync-stripe`. It reads the current subscr
 
 ---
 
-## 🗄️ Migrations
+## Migrations
 
 Before a release: back up PostgreSQL and run `bun run db:check`.
 
 > [!CAUTION]
 > Never use `db:push` in production.
 
-The vocabulary migration keeps legacy keys and data, turns old usage balances into a default `usage` meter, and turns legacy mixed trials into the standalone trial policy with their remaining time.
-
-If validation stops on bad legacy values, fix those rows and rerun.
+Use the migration files shipped with the intended release. `serve` runs them before opening the HTTP port. For an upgrade from an older schema, test a copy of the database first and inspect the migration error before changing rows. Preserve a backup of the failing state. Do not delete migration records or edit data blindly to make startup pass.
 
 > [!WARNING]
 > Never edit migration history after it has shipped.
@@ -157,4 +155,4 @@ If validation stops on bad legacy values, fix those rows and rerun.
 
 ## ➡️ Related
 
-[Operations](Operations) · [Configuration](Configuration) · [API reference](API-Reference) · [SDK reference](SDK-Reference)
+[Operations](Operations) · [Configuration](Configuration) · [API reference](API-Reference)
