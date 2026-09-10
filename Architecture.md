@@ -1,91 +1,19 @@
-# 🏗️ Architecture
+# Architecture
 
-One image. One compiled binary. Three ways to run it.
+Keyzori is one root Bun application. `src/main.ts serve` starts HTTP; `migrate` applies migrations and exits; `admin` runs an HTTP client; `healthcheck` queries readiness. There are no standalone binaries or workspace applications.
 
-| Command | Does |
-| :-- | :-- |
-| `keyzori serve` | Runs the API, applies migrations, prunes activity, syncs Stripe if configured. |
-| `keyzori admin ...` | Operator commands against PostgreSQL and Redis, without calling the HTTP API. It does not apply migrations. |
-| `keyzori healthcheck` | Hits the server's readiness endpoint. |
+Feature folders under `src` own routes, ArkType schemas, services, repositories, and Drizzle tables. Elysia handlers pass validated values to constructor-injected classes. Core services use concrete repositories and explicit transaction boundaries. No controller inheritance, generic repository, or DI framework is required.
 
----
+PostgreSQL through Bun SQL and matched Drizzle ORM/Kit `1.0.0-rc.5-ab785fc` stores durable state. RC `defineRelations` configures relational queries. JSON is limited to metadata. UUIDs, timezone-aware timestamps, foreign keys, uniqueness, and checks enforce storage invariants.
 
-## 🗺️ System map
+Every admission, policy mutation, and runtime operation locks the license row. Redis scripts atomically manage session limits and expiration. Session data binds the token hash to license, device hash, canonical IP, and persisted policy revision. Type changes discard the former type configuration. Usage ledger entries remain durable historical receipts.
 
-```mermaid
-flowchart LR
-    Product["💻 Your app"] -->|activate, heartbeat,<br/>usage, deactivate| HTTP["🌐 Keyzori"]
-    Operator["👤 You"] --> AdminAPI["🔐 Admin API"]
-    Operator --> CLI["💾 keyzori admin"]
-    AdminAPI --> Services["⚙️ Services"]
-    CLI --> Services
-    HTTP --> Services
-    Services --> Postgres[("🐘 PostgreSQL")]
-    Services --> Redis[("⚡ Redis")]
-    Stripe["💳 Stripe"] --> Services
-    Services --> Activity["📊 Activity"]
-    Activity --> Postgres
+The one-shot migrate command validates plugins, takes a PostgreSQL lock, verifies history, applies core then enabled-plugin migrations, and exits without HTTP, Redis connections, or workers. Server startup verifies the required migration names/hashes under the same lock, then runs lifecycle hooks and listens. Pending or modified migrations prevent startup. An existing legacy database is refused without erasing data. Core and each plugin have independent journals in `keyzori_migrations`.
 
-    style Product fill:#d1ecf1,stroke:#0c5460,color:#000
-    style Operator fill:#fff3cd,stroke:#856404,color:#000
-    style Services fill:#e2e3e5,stroke:#383d41,color:#000
-```
+Shutdown stops accepting requests, waits for requests and plugin cleanup, then closes Redis/PostgreSQL. Lifecycle promises are explicitly awaited because the pinned Elysia Bun adapter does not await them itself.
 
----
+Plugins default-export a class with `name` and synchronous `create(context)`. Context exposes database/Redis, core services, environment, logging, and the shared admin guard. Returned Elysia instances declare `prefix: "/plugins/<name>"`. Nested administrative instances declare `prefix: "/admin"` and use the guard. The loader mounts with `.use(instance)`; it never rewrites paths. Duplicate registrations are audited synchronously before Elysia can replace them.
 
-## 🧱 Layers
+Plugins own dependencies, configuration, migrations, tables, CLI extensions, and lifecycle workers. There is no hot reload or dependency graph. Stripe follows this same contract; core contains no Stripe-specific application code.
 
-> [!IMPORTANT]
-> Dependencies must follow the layer boundaries. Domain code defines the licensing rules and storage contracts without importing Drizzle, Redis, Elysia, or Commander. Application services use those contracts; the composition layer supplies real implementations.
-
-| Layer | Does | Cannot import |
-| :-- | :-- | :-- |
-| **Domain** | Entities and repository contracts. | Web or database frameworks |
-| **Application** | Type rules, status, registration, metering, admin operations. | Concrete infrastructure |
-| **Infrastructure** | Drizzle for PostgreSQL, Redis for sessions and limits. | — |
-| **Controllers** | Elysia plugins that validate the public and admin contracts. | — |
-
----
-
-## 💾 Storage
-
-PostgreSQL stores customers, hashed license keys, policies, allowlists, registrations, meter balances and their ledger, activity, and Stripe link/webhook state. Redis stores sessions and rate-limit counters. Losing Redis does not erase licenses or meter balances, but it invalidates sessions.
-
-Activity uses detailed records, lifetime counters, and minute buckets. Heartbeats update totals and buckets without adding one detailed record per heartbeat. Detailed records and buckets are pruned at startup and daily according to the retention setting.
-
-> [!CAUTION]
-> Public admin activity responses remove IP and device fields, but the underlying PostgreSQL activity records can retain those identifiers for the protected per-license access view. Treat database access and backups as sensitive. Secret redaction is a safeguard, not permission to put credentials into metadata or operator reasons.
-
-| Operation | How | Guarantee |
-| :-- | :-- | :-- |
-| Spending a meter | Transaction plus a unique `(licenseId, eventId)` | Retries cannot double-charge |
-| Taking a slot | Per-license advisory lock | Two activations cannot overrun a limit |
-| Opening a session | Redis script | Count and binding stay consistent |
-
----
-
-## 🧩 Stripe
-
-<details>
-<summary><b>Only mounted when both Stripe secrets are set</b></summary>
-
-<br/>
-
-Verified webhooks are queued, deduplicated by event ID, and processed in the background. Processing re-reads the subscription from Stripe before changing access, so duplicate and out-of-order delivery are both safe.
-
-</details>
-
----
-
-## 📦 The image
-
-A multi-stage build installs locked dependencies, then copies `keyzori`, the migrations, and `LICENSE` into a non-root distroless base pinned by digest. The Bun builder is pinned by version tag. Compose runs the server read-only with all capabilities dropped.
-
-> [!NOTE]
-> The runtime image has no separate Bun executable or `node_modules`. The compiled executable includes the runtime it needs.
-
----
-
-## ➡️ Related
-
-[Deployment](Deployment) · [Runtime flow](Runtime-Flow) · [Operations](Operations)
+See [Plugins](Plugins), [Runtime Flow](Runtime-Flow), and [Deployment](Deployment).
