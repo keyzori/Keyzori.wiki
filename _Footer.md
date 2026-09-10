@@ -1,1 +1,1 @@
-[Keyzori](Home) · [HTTP API](API-Reference) · [CLI](CLI-Reference) · [Plugins](Plugins) · [Operations](Operations)
+[Home](Home) · [Setup](Deployment) · [First license](Product-Flow) · [HTTP API](API-Reference) · [Troubleshooting](Troubleshooting)

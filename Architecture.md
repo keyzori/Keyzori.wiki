@@ -1,19 +1,59 @@
 # Architecture
 
-Keyzori is one root Bun application. `src/main.ts serve` starts HTTP; `migrate` applies migrations and exits; `admin` runs an HTTP client; `healthcheck` queries readiness. There are no standalone binaries or workspace applications.
+Keyzori runs as one Bun application. PostgreSQL stores long-term data; Redis holds short-lived sessions and request counters. Plugins add optional features such as Stripe billing.
 
-Feature folders under `src` own routes, ArkType schemas, services, repositories, and Drizzle tables. Elysia handlers pass validated values to constructor-injected classes. Core services use concrete repositories and explicit transaction boundaries. No controller inheritance, generic repository, or DI framework is required.
+## Entry points
 
-PostgreSQL through Bun SQL and matched Drizzle ORM/Kit `1.0.0-rc.5-ab785fc` stores durable state. RC `defineRelations` configures relational queries. JSON is limited to metadata. UUIDs, timezone-aware timestamps, foreign keys, uniqueness, and checks enforce storage invariants.
+All entry points use `src/main.ts`:
 
-Every admission, policy mutation, and runtime operation locks the license row. Redis scripts atomically manage session limits and expiration. Session data binds the token hash to license, device hash, canonical IP, and persisted policy revision. Type changes discard the former type configuration. Usage ledger entries remain durable historical receipts.
+| Command | Purpose |
+| --- | --- |
+| `bun src/main.ts serve` | Start the HTTP server and enabled plugin workers. |
+| `bun src/main.ts migrate` | Apply database changes and exit. |
+| `bun src/main.ts admin --help` | Show the HTTP admin CLI. |
+| `bun src/main.ts healthcheck` | Check the server's `/ready` endpoint. |
 
-The one-shot migrate command validates plugins, takes a PostgreSQL lock, verifies history, applies core then enabled-plugin migrations, and exits without HTTP, Redis connections, or workers. Server startup verifies the required migration names/hashes under the same lock, then runs lifecycle hooks and listens. Pending or modified migrations prevent startup. An existing legacy database is refused without erasing data. Core and each plugin have independent journals in `keyzori_migrations`.
+Bun runs TypeScript directly. There is no compile step or separate executable. The CLI talks to the HTTP API, so an admin machine does not need database access.
 
-Shutdown stops accepting requests, waits for requests and plugin cleanup, then closes Redis/PostgreSQL. Lifecycle promises are explicitly awaited because the pinned Elysia Bun adapter does not await them itself.
+## Code layout
 
-Plugins default-export a class with `name` and synchronous `create(context)`. Context exposes database/Redis, core services, environment, logging, and the shared admin guard. Returned Elysia instances declare `prefix: "/plugins/<name>"`. Nested administrative instances declare `prefix: "/admin"` and use the guard. The loader mounts with `.use(instance)`; it never rewrites paths. Duplicate registrations are audited synchronously before Elysia can replace them.
+| Location | Contents |
+| --- | --- |
+| `src/customers`, `src/licenses`, `src/access` | Customer records, license rules, and access controls. |
+| `src/sessions`, `src/meters`, `src/activity` | Active sessions, usage tracking, and activity history. |
+| `src/application` | Connects the parts of the server and handles startup/shutdown. |
+| `src/database` | Database connections, table relationships, and migrations. |
+| `src/cli` | Admin commands and their shared HTTP client. |
+| `src/shared` | Common settings, authentication, errors, and security helpers. |
+| `plugins/<name>` | Each plugin's routes, settings, storage, and workers. |
+| `tests` | Unit tests and tests using real PostgreSQL and Redis. |
 
-Plugins own dependencies, configuration, migrations, tables, CLI extensions, and lifecycle workers. There is no hot reload or dependency graph. Stripe follows this same contract; core contains no Stripe-specific application code.
+Each feature keeps its routes, input schemas, service classes, repository classes, and tables together. A **schema** describes valid input. A **service** applies the feature's rules. A **repository** reads and writes its data.
 
-See [Plugins](Plugins), [Runtime Flow](Runtime-Flow), and [Deployment](Deployment).
+Elysia handles HTTP requests. ArkType validates input. Drizzle describes database tables and queries, using Bun's SQL connection. Route handlers pass validated input to small service classes. Classes receive their dependencies through their constructors.
+
+## Data and simultaneous requests
+
+PostgreSQL stores customers, licenses, access rules, registrations, meters, usage receipts, and activity. Plugin tables and migration history live there too.
+
+Redis stores session records and request counters. Losing Redis data requires clients to activate again, but does not erase licenses or usage receipts.
+
+Operations that change or use a license coordinate through a database lock on that license. This keeps overlapping activation, policy, and usage requests from applying conflicting changes. Redis scripts check and reserve session slots together so concurrent activations cannot bypass the limit.
+
+Each license has a policy revision: a number increased when its settings change. Sessions remember the revision they activated against. A mismatch makes an old session unusable, even if it has not yet expired.
+
+Usage totals and their receipts are saved together in one database transaction. An operation either saves both or neither. Event IDs let a client safely retry an uncertain usage request.
+
+## Startup and migrations
+
+The migration command validates enabled plugins, takes a database lock, applies core migrations followed by plugin migrations, then exits. It does not start an HTTP listener, Redis connection, or background worker.
+
+The server checks applied migration names and contents before listening. Pending, missing, or changed migrations prevent startup. Core and plugins keep separate history tables in `keyzori_migrations`.
+
+A first setup needs a fresh database. An older Keyzori database is refused without deleting its data.
+
+## Plugins and shutdown
+
+Plugins return their own Elysia application under `/plugins/<name>`. They own their dependencies, settings, tables, migrations, workers, and optional CLI commands. Plugin admin routes use the shared admin-key check.
+
+Startup validates plugins and waits for their startup work before listening. Shutdown stops serving requests, waits for cleanup, and closes Redis and PostgreSQL. See [Plugins](Plugins) for the development contract.
