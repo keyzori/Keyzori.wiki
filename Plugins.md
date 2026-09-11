@@ -12,7 +12,7 @@ KEYZORI_PLUGINS=stripe
 
 For several plugins, separate names with commas. Names must start with a lowercase letter and use lowercase letters, digits, or hyphens, up to 64 characters. Keyzori loads them alphabetically and rejects missing or duplicate names.
 
-Set the plugin's required environment variables, then run `bun run setup` and `bun run db:migrate` before starting the server. With Compose, follow the build, migration, and restart steps in [Deployment](Deployment).
+Set the plugin's required environment variables, then run `bun run setup` and start the server to apply migrations automatically. With Compose, follow the build and restart steps in [Deployment](Deployment).
 
 Setup and image builds install plugin dependencies. Server startup does not install packages. Restart after enabling or disabling plugins.
 
@@ -110,7 +110,7 @@ The loader rejects duplicate routes, invalid prefixes, and plugin admin routes w
 
 The context provides database and Redis access, core services, environment values, logging, and the admin guard. Keep plugin-specific settings, dependencies, tables, and workers inside the plugin directory.
 
-For database tables, add a plugin-local `drizzle.config.ts` that exports only that plugin's tables. `bun run db:generate` generates core and discovered plugin migrations. `bun run db:migrate` applies core and **enabled** plugin migrations with separate history tables. Run it before starting with a newly enabled plugin.
+For database tables, add a plugin-local `drizzle.config.ts` that exports only that plugin's tables. `bun run db:generate` generates core and discovered plugin migrations. `bun run db:migrate` applies core and **enabled** plugin migrations with separate history tables. Server startup also applies these migrations automatically, including newly enabled plugins.
 
 Start background work in `onStart`. Stop it in `onStop`, returning a promise when cleanup is asynchronous. The application waits for these hooks; startup work finishes before the server listens.
 

@@ -13,7 +13,7 @@ For Compose:
 
 ```powershell
 docker compose ps -a
-docker compose logs --tail 100 server migrate
+docker compose logs --tail 100 server
 ```
 
 Remove private values before sharing logs. See [Troubleshooting](Troubleshooting) for common errors.

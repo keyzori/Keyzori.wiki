@@ -48,7 +48,7 @@ Usage totals and their receipts are saved together in one database transaction. 
 
 The migration command validates enabled plugins, takes a database lock, applies core migrations followed by plugin migrations, then exits. It does not start an HTTP listener, Redis connection, or background worker.
 
-The server checks applied migration names and contents before listening. Pending, missing, or changed migrations prevent startup. Core and plugins keep separate history tables in `keyzori_migrations`.
+The server takes the same database lock, checks applied migration names and contents, and applies pending core and enabled-plugin migrations before starting workers or listening. Missing or changed migration history and migration failures prevent startup. Core and plugins keep separate history tables in `keyzori_migrations`.
 
 A first setup needs a fresh database. An older Keyzori database is refused without deleting its data.
 

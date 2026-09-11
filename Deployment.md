@@ -24,10 +24,10 @@ Start the stack:
 ```powershell
 docker compose up --build -d
 docker compose ps -a
-docker compose logs migrate server
+docker compose logs server
 ```
 
-Compose starts PostgreSQL 18, Redis 8, and Keyzori. The `migrate` service applies database changes and should exit with code `0`. The server waits for that success before starting.
+Compose starts PostgreSQL 18, Redis 8, and Keyzori. The server container applies pending core and enabled-plugin migrations before starting workers or accepting requests. Migration failures prevent startup.
 
 Open `http://localhost:3000/docs` for the API reference. To view admin commands:
 
@@ -51,11 +51,10 @@ Edit `KEYZORI_DATABASE_URL`, `KEYZORI_REDIS_URL`, and `KEYZORI_ADMIN_KEY` in `.e
 
 ```powershell
 bun run setup
-bun run db:migrate
 bun run start
 ```
 
-`setup` installs the locked server and plugin dependencies. `db:migrate` applies database changes and exits. `start` checks those migrations before accepting requests. For development, use `bun run dev` to restart when source files change.
+`setup` installs the locked server and plugin dependencies. `start` applies pending core and enabled-plugin migrations before accepting requests. The optional `bun run db:migrate` command applies migrations and exits without starting the server. For development, use `bun run dev` to restart when source files change.
 
 Bun runs the TypeScript source directly. There is no binary to compile or `dist` directory to deploy.
 
@@ -67,8 +66,6 @@ For Compose builds, after updating the source or adding a plugin:
 
 ```powershell
 docker compose build
-docker compose run --rm migrate
-# Continue only if migration succeeded.
 docker compose up -d
 ```
 
@@ -76,17 +73,14 @@ For Bun:
 
 ```powershell
 bun run setup
-bun run db:migrate
-# Restart your running server after migration succeeds.
+# Restart your running server to apply migrations.
 bun run start
 ```
 
 When using a prebuilt image, set `KEYZORI_IMAGE` to the exact image tag or digest you intend to deploy. Confirm it contains the rebuild and your plugins; an older release is not compatible.
 
 ```powershell
-docker compose pull server migrate
-docker compose run --rm --no-build migrate
-# Continue only if migration succeeded.
+docker compose pull server
 docker compose up --no-build -d
 ```
 

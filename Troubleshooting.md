@@ -7,9 +7,8 @@ Start with the exact error code or startup message. Check the server's `/docs` f
 | Symptom | What to check |
 | --- | --- |
 | `A fresh database is required` | Point the rebuild at a new, empty database. Keep the old database for backup; its tables cannot be reused by this rebuild. |
-| `Pending migrations` | Run `bun run db:migrate`, or `docker compose run --rm migrate`, with the same settings and plugins as the server. Restart only after success. |
 | `Missing or modified migration` | Restore the exact migration files that were applied. Check that the code/image matches the database. Do not edit saved migration hashes. |
-| Migration service exits with an error | Read `docker compose logs migrate`. Check database access, settings, enabled plugins, and migration history before retrying. |
+| Server exits during migrations | Read `docker compose logs server`. Check database access, settings, enabled plugins, and migration history before retrying. |
 | Plugin startup is rejected | Check the plugin name, installed files, dependencies, required settings, and migrations. For a custom plugin, check its route prefix and admin guard against [Plugins](Plugins). |
 | CLI cannot connect | Check the server address in `KEYZORI_URL`, including the host port. Inside the Compose server container, use port `3000`. |
 | PostgreSQL password fails after editing `.env` | An existing volume keeps its original database password. Update the database user's password deliberately, then match the setting. |
