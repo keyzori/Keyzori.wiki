@@ -101,7 +101,7 @@ Registration PATCH requests accept `{"blocked":true}` or `{"blocked":false}`. Re
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/admin/meters?licenseId=LICENSE_ID` | List a license's meters. |
+| GET | `/admin/meters?licenseId=LICENSE_ID` | List a license's meters; optionally filter by `meterId`. |
 | POST | `/admin/meters` | Create a meter with `licenseId`, `name`, and `limit`. |
 | GET / PATCH | `/admin/meters/:id` | Read a meter or change its total limit with `{"limit":1000}`. |
 | GET | `/admin/usage?licenseId=LICENSE_ID` | List saved usage receipts; optionally filter by `meterId`. |
