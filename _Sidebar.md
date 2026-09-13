@@ -10,6 +10,8 @@
 - [Licensing model](Licensing-Model)
 - [Runtime flow](Runtime-Flow)
 - [HTTP API](API-Reference)
+- [TypeScript SDK](SDK-Reference)
+- [SDK device identity](SDK-Device-Identity)
 - [Admin CLI](CLI-Reference)
 - [Plugins](Plugins)
 
@@ -18,3 +20,4 @@
 - [Operations](Operations)
 - [Troubleshooting](Troubleshooting)
 - [Architecture](Architecture)
+- [SDK verification](SDK-Verification)
