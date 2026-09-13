@@ -40,6 +40,8 @@ Redis stores session records and request counters. Losing Redis data requires cl
 
 Operations that change or use a license coordinate through a database lock on that license. This keeps overlapping activation, policy, and usage requests from applying conflicting changes. Redis scripts check and reserve session slots together so concurrent activations cannot bypass the limit.
 
+Each server also queues runtime work before opening SQL transactions: one operation runs per license, with at most 64 admitted operations per license and 1,024 across the process. Activation uses a separate queue keyed by the license-key digest. Excess work returns `503 UNAVAILABLE`. This prevents one busy license from occupying every database connection while waiting for its row lock. Database locks still coordinate different server replicas and administrative changes; the local queue does not replace them.
+
 Each license has a policy revision: a number increased when its settings change. Sessions remember the revision they activated against. A mismatch makes an old session unusable, even if it has not yet expired.
 
 Usage totals and their receipts are saved together in one database transaction. An operation either saves both or neither. Event IDs let a client safely retry an uncertain usage request.

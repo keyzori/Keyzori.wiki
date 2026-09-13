@@ -61,6 +61,8 @@ Content-Type: application/json
 
 Use a unique event ID for each operation and retain it until the result is known. If the response is lost, retry with exactly the same body. Keyzori returns the saved receipt without consuming units again.
 
+If overloaded runtime work returns `503 UNAVAILABLE`, back off before retrying and keep the same event ID and body. Avoid continuously retrying at full speed: the server bounds pending work per license to preserve capacity for other clients.
+
 Reusing an event ID with different units or another meter returns `EVENT_CONFLICT`. Requesting more units than remain returns `METER_EXHAUSTED`. The receipt includes `units`, `used`, and `remaining`; a retried receipt describes the original operation, not the meter's latest total.
 
 ## 4. End the session
