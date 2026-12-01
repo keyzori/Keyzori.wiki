@@ -1,75 +1,35 @@
 # Licensing model
 
-A **customer** is the person or organization that owns a license. A **license** defines when and how their application may run. One customer can have several licenses.
+A licence may stand alone or belong to a group and/or user. The state of each linked record contributes to eligibility. Usage limits and eligibility are separate.
 
-The license ID is used for admin requests. The secret `lic_...` key is used to activate the application. Keyzori stores a hash of that key, not the original value, so it cannot retrieve a lost key. Create or rotate a key to receive its full value once.
+## Groups, users and key state
 
-## Choose a type
+Both `groupId` and `userId` are optional and may be null. New licences, groups, users, API keys and webhooks start disabled.
 
-Use one of these objects as the `config` field when creating a license:
+- Disabling a group makes its keys ineligible. Re-enabling it restores only keys otherwise enabled, unexpired and eligible.
+- Deleting a group retains its keys, clears their group association and disables them. A pre-existing disabled reason is retained; otherwise the reason says the associated group was deleted. Explicit authorised enabling is required afterwards.
+- Disabling a user makes linked keys ineligible. Deleting a user deletes linked keys. Audit, event and accepted-usage evidence remains retained.
+- To move an enabled licence away from a disabled parent, explicitly disable the licence first. Reassign it, then use the enable operation if it should become eligible again.
+- `POST /licenses/disable` accepts `{"ids":["<id>"],"reason":"Access suspended"}`. Validation returns that custom reason for the disabled key. Enabling clears its disabled reason but does not extend expiry or bypass parent state.
 
-| Type | Example configuration | Behavior |
-| --- | --- | --- |
-| Lifetime | `{"type":"lifetime"}` | No expiry date. Access limits and blocks still apply. |
-| Subscription | `{"type":"subscription","expiresAt":"2030-01-01T00:00:00Z"}` | Expires at the specified time. Choose a future date. |
-| Metered | `{"type":"metered"}` | Uses named counters with limits, such as an `exports` meter. |
-| Trial | `{"type":"trial","durationSeconds":604800}` | Starts a seven-day trial on the first successful activation. |
+Deletes require `confirm:true` and a reason. Bulk requests accept at most 100 explicit IDs. Parent deletion affecting more than 1000 keys returns a conflict without partial deletion. For a large group, disable it first, then call `POST /groups/detach-licenses` with `{groupId,ids,reason}` and an `Idempotency-Key` in batches of at most 100. This operation requires group-deletion and licence-disable authority, atomically disables and detaches each selected key, preserves existing custom reasons and writes audit/event evidence. Delete the group after the remaining cascade fits the bound. For a large user, disable it first and deliberately delete linked licences in authorised, audited batches before deleting the user. Do not detach enabled keys to bypass the parent policy.
 
-Trial duration is a whole number from `1` to `31536000` seconds. A failed activation does not start the trial. Subscriptions can be renewed to a future date later than their current expiry, manually or through the Stripe plugin.
+## Validation and key exposure
 
-## Devices, IPs, and sessions
+`POST /validate` requires only the licence credential in its JSON body. It does not consume usage, register devices or register IPs. An eligibility decision returns HTTP 200 with `data:{valid,code,reason,evaluatedAt,license}`. An unknown credential produces `LICENSE_INVALID` and `license:null`. A known key returns its full view even when disabled, expired or rejected for the expected group. Infrastructure failures return an error such as 503, never a successful validity decision.
 
-A **session** is a temporary connection between an application and Keyzori. A **registration** records a device or IP that has successfully activated a license.
+`expectedGroupId` has three meanings:
 
-| Setting | Default | Allowed values |
-| --- | --- | --- |
-| `maxDevices` | `1` | `1–10000` registered devices |
-| `maxIps` | `1` | `1–10000` registered IP addresses |
-| `maxSessions` | `1` | `1–10000` active sessions |
+| Input        | Accepted association                     |
+| ------------ | ---------------------------------------- |
+| Omitted      | Any group or no group; no purpose check. |
+| `null`       | Ungrouped keys only.                     |
+| A group UUID | Only that group.                         |
 
-Registrations remain after sessions end. Deactivating a session frees a session slot, but does not remove a device or IP registration. Remove an old registration through the admin API or CLI to free its slot.
+Use the expected group when a credential should serve one purpose. Optional `userId` checks the linked user; optional `hardwareId` identifies a previously registered device. Expiry is exclusive: a key is expired when database time is greater than or equal to `expiresAt`.
 
-A blocked registration still counts toward its limit. Removing it frees the slot but also removes its block; that device or IP can register again if the other rules allow it.
+**Possession of the key grants access to all validation data.** The view includes IDs, enabled/disabled state and reason, expiry, associated group/user names and metadata, licence metadata, key format, creator/updater IDs and timestamps, all named counters and limits/reset schedules, device/IP caps, allowed IP rules, raw registered hardware IDs and registered IPs. It excludes administrative notes on the licence and nested group/user records, plaintext credentials, credential hashes, master/API secrets and webhook secrets. Metadata remains bearer-visible; notes belong to authorised administrative views.
 
-Use a stable device ID, such as an installation identifier saved by your application. A new random ID on every launch will quickly use up the device limit. A client's changing public IP can also use up the IP limit.
+An exhausted counter does not change `valid`. Your integration decides how to use returned usage data. Keyzori cannot stop an integration from ignoring a decision, sharing a key or storing it insecurely; protect the credential at the integration boundary.
 
-## Allowlists
-
-An allowlist is a list of devices or networks permitted to activate. Device and IP allowlists are disabled by default and can be enabled separately.
-
-Replace both lists using an object like this:
-
-```json
-{
-  "devices": ["example-installation"],
-  "networks": ["203.0.113.0/24"]
-}
-```
-
-Then enable `deviceAllowlistEnabled`, `ipAllowlistEnabled`, or both in the access policy. Each list accepts up to 100 entries. Device IDs are stored and returned as hashes; network entries accept IPs or CIDR ranges.
-
-**An enabled, empty allowlist rejects every activation for that check.** Allowlists do not increase device, IP, or session limits.
-
-## Metered usage
-
-Create meters for a metered license with `licenseId`, `name`, and `limit`. For example, a meter named `exports` with a limit of `1000` allows 1,000 units in total.
-
-Names start with a lowercase letter and contain up to 64 lowercase letters, digits, underscores, or hyphens. Limits are whole numbers from `0` to `9007199254740991`. Usage must be a positive whole number within the same maximum.
-
-The available amount is `limit - used`. A limit of zero permits no new usage. Limits do not reset each month automatically. To add 100 units, increase the total limit by 100. You cannot lower it below the amount already used.
-
-Each usage request needs an `eventId` unique to that operation within the license. Retry with the same ID, meter, and units to receive the original receipt without spending twice. Use a new ID for a new operation. See [Runtime flow](Runtime-Flow).
-
-## Blocks and changes
-
-Manual revocation and plugin restrictions are tracked separately. Restoring a manually revoked license removes only its manual block. Stripe payment recovery removes only Stripe's block. Access remains blocked while any source still blocks it.
-
-Changing the license type replaces its previous type settings. It keeps the key and shared access settings, but does not save old subscription or trial settings for later.
-
-Switching from another type into `metered` resets existing meters' limits and usage counters to zero. Set their limits again before allowing new usage. Old usage receipts remain, so continue using new event IDs for new operations.
-
-License edits, key rotation, renewal, access changes, and revocation/restoration require applications to activate a new session. See [Runtime flow](Runtime-Flow).
-
-## Metadata
-
-Customers and licenses can carry a JSON object named `metadata`, for example `{"product":"Example App"}`. The serialized input may contain at most 8,192 characters. Keyzori redacts sensitive field names and recognized secret formats. Do not use metadata to store credentials.
+With a null device/IP cap, validation does not require that kind of registration. A zero cap admits no registrations. Storage is bounded to 1,000 registered devices and 1,000 registered IPs per licence even when eligibility is uncapped. Lowering a positive cap preserves existing registrations and prevents new ones until there is capacity. Register through `POST /licenses/hardware/register` with `licenseId` and `hardwareId`, or `POST /licenses/ips/register` with `licenseId` and `ip`. Each route requires the relevant registration permission. A hardware ID is an identifier, not proof of a physical device.

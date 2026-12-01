@@ -1,5 +1,7 @@
 # TypeScript SDK
 
+> **Archived: session-based SDK.** This page describes an older wire protocol, not Keyzori v3. Do not use these examples against v3. See [HTTP API](API-Reference) and [Runtime flow](Runtime-Flow).
+
 A Node.js client for Keyzori licensing. Published packages contain compiled JavaScript and TypeScript declarations for both ESM and CommonJS. Bun is not required by applications using the SDK.
 
 Supports Node.js 18.18+ and TypeScript 5+. CI checks the current Node LTS lines, 22 and 24, on Linux, Windows, and macOS. This SDK targets the current `/sessions` and `/usage` API; the old `/v1/*` protocol is not supported.

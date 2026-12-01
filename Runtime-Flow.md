@@ -1,93 +1,76 @@
 # Runtime flow
 
-Your application activates a license, keeps its session alive, and releases the session when finished. The application needs its license key, a stable device ID, and the server URL. It must not hold the admin key.
+Use validation to read current eligibility. Use a separate, scoped API credential on your backend for writes. V3 does not use the earlier activation, heartbeat or session-token routes.
 
-The examples below show HTTP requests. Replace uppercase placeholders with real values and use HTTPS outside local development.
+## Validation and key exposure
 
-## 1. Activate
+`POST /validate` requires only the licence credential in its JSON body. It does not consume usage, register devices or register IPs. An eligibility decision returns HTTP 200 with `data:{valid,code,reason,evaluatedAt,license}`. An unknown credential produces `LICENSE_INVALID` and `license:null`. A known key returns its full view even when disabled, expired or rejected for the expected group. Infrastructure failures return an error such as 503, never a successful validity decision.
 
-```http
-POST /sessions
-Content-Type: application/json
+`expectedGroupId` has three meanings:
 
-{"key":"LIC_KEY","deviceId":"example-installation"}
-```
+| Input        | Accepted association                     |
+| ------------ | ---------------------------------------- |
+| Omitted      | Any group or no group; no purpose check. |
+| `null`       | Ungrouped keys only.                     |
+| A group UUID | Only that group.                         |
 
-Replace `LIC_KEY` with the complete `lic_...` key. Keyzori checks the license, expiry, blocks, allowlists, and device/IP/session limits. On success, it returns:
+Use the expected group when a credential should serve one purpose. Optional `userId` checks the linked user; optional `hardwareId` identifies a previously registered device. Expiry is exclusive: a key is expired when database time is greater than or equal to `expiresAt`.
+
+**Possession of the key grants access to all validation data.** The view includes IDs, enabled/disabled state and reason, expiry, associated group/user names and metadata, licence metadata, key format, creator/updater IDs and timestamps, all named counters and limits/reset schedules, device/IP caps, allowed IP rules, raw registered hardware IDs and registered IPs. It excludes administrative notes on the licence and nested group/user records, plaintext credentials, credential hashes, master/API secrets and webhook secrets. Metadata remains bearer-visible; notes belong to authorised administrative views.
+
+An exhausted counter does not change `valid`. Your integration decides how to use returned usage data. Keyzori cannot stop an integration from ignoring a decision, sharing a key or storing it insecurely; protect the credential at the integration boundary.
+
+With a null device/IP cap, validation does not require that kind of registration. A zero cap admits no registrations. Storage is bounded to 1,000 registered devices and 1,000 registered IPs per licence even when eligibility is uncapped. Lowering a positive cap preserves existing registrations and prevents new ones until there is capacity. Register through `POST /licenses/hardware/register` with `licenseId` and `hardwareId`, or `POST /licenses/ips/register` with `licenseId` and `ip`. Each route requires the relevant registration permission. A hardware ID is an identifier, not proof of a physical device.
+
+## Usage counters and retries
+
+Define optional named counters with `meters:{upsert:[...],remove:[...]}` on licence creation/update. At most 128 counters exist per key. New counters start at zero, default to integer precision 0, have unlimited capacity when `limit` is omitted/null, and never reset when `schedule` is omitted/null. A limit of `"0"` accepts no positive consumption. Decimal mode defaults to precision 6 and supports an explicit precision from 0 to 6.
+
+Values, limits and increments are decimal **strings**, with at most `15 - precision` integer digits and `precision` significant fractional digits. Integer counters therefore allow 15 integer digits; precision-6 counters allow nine integer and six fractional digits. Keyzori uses exact PostgreSQL numeric arithmetic and rejects excess precision instead of rounding. Changing precision must preserve already recorded usage. Upserting an existing counter preserves omitted fields and its value.
+
+Example monthly counter:
 
 ```json
 {
-  "token": "SESSION_TOKEN",
-  "licenseId": "00000000-0000-4000-8000-000000000002",
-  "type": "lifetime",
-  "metadata": {},
-  "expiresIn": 60
+  "meters": {
+    "upsert": [
+      {
+        "name": "requests",
+        "limit": "1000",
+        "schedule": {
+          "interval": "month",
+          "day": 1,
+          "time": "00:00",
+          "timezone": "UTC"
+        }
+      }
+    ]
+  }
 }
 ```
 
-The real token starts with `ses_`. Save it privately for this session. `expiresIn` is the session lifetime in seconds, not the license's remaining subscription or trial time.
+`POST /licenses/consume` requires an enabled **API key** with `usage:consume`, access to the licence's group and a unique `Idempotency-Key` for that logical operation. The environment master retains unrestricted access, including consumption. Licence credentials alone cannot consume:
 
-A trial starts on its first successful activation. Failed activation does not keep new device/IP registrations or start the trial.
-
-## 2. Send heartbeats
-
-Send a heartbeat before the session expires. For the default 60-second lifetime, a 30-second interval leaves room for network delays. Use the returned `expiresIn` if your server has a different setting.
-
-```http
-POST /sessions/heartbeat
-Authorization: Bearer SESSION_TOKEN
-X-Device-Id: example-installation
-Content-Type: application/json
-
-{}
+```json
+{ "licenseId": "<id>", "usage": { "requests": "1" } }
 ```
 
-A successful response contains `licenseId`, `type`, and `expiresIn`. The heartbeat resets the session's lifetime. Usage requests do not replace heartbeats.
+Every increment must be positive. All named increments either commit together or fail together; concurrent requests cannot spend the same remaining capacity. Consumption checks current key eligibility, consumption-start instants and registrations, then atomically records counter changes, audit evidence, an integration event and an accepted-usage receipt. `data` includes the operation ID, timestamp, `replayed`, and per-counter before/after/limit values, stable `counterId`, `definitionRevision`, `resetGeneration`, `periodId` and period bounds. A rejection rolls back due-reset writes and every requested counter together.
 
-The session is tied to the device ID and client IP used during activation. Send the same device ID each time. If the client IP changes, activate again; the new IP must pass the license's access rules.
+Reuse the same idempotency key and identical body when retrying. Consumption deduplicates permanently by `(licenseId, API-principal ID, idempotency key)` while its accepted-usage ledger is retained. Counter resets and credential rotation do not erase that identity. Changed input conflicts. Current authentication, permissions and key eligibility are still checked on replay, so an earlier acceptance does not grant future authority. Use a different identity for a genuinely new operation. `GET /usage/operations/:id` retrieves accepted historical evidence using `usage:read` and current authority over its retained group context, including after the licence is deleted. If a response was lost, `GET /usage/operations?licenseId=<id>` with the original `Idempotency-Key` looks up the caller's original accepted operation without attempting consumption again.
 
-## 3. Report usage, if metered
+Other administrative operations use expiring idempotency receipts: **24 hours by default**, configurable with `idempotencyRetentionSeconds`. After expiry, a repeated key may execute again. Issuance and rotation require an idempotency key; retries never re-disclose secrets and return `SECRET_ALREADY_ISSUED` with recovery resource IDs. Replay of administrative operations also checks current authority and request fingerprint. Licence rotation changes the credential, not the licence ID or counters.
 
-Create the meter through the admin API or CLI first. Then send:
+`POST /licenses/meters/adjust` requires `usage:adjust` and an explicit action: `set`, `increment`, `decrement` or `reset`. Only `reset` omits the value. A schedule requires its interval; an existing counter retains its numeric mode and precision when a partial definition edit omits them. Licence/API-key expiry and counter start instants are stored to millisecond precision; supply at most three fractional digits on writes. Query cutoffs may be more precise.
 
-```http
-POST /usage
-Authorization: Bearer SESSION_TOKEN
-X-Device-Id: example-installation
-Content-Type: application/json
+## Reset boundaries
 
-{"meter":"exports","units":1,"eventId":"export-123"}
-```
+A schedule specifies `interval` (`day`, `week`, `month` or `year`) and uses `UTC` unless a supported PostgreSQL timezone name is supplied. Define calendar fields with `time` (`HH:mm`): weekly schedules require `dayOfWeek` 1–7, Monday through Sunday; monthly schedules require `day`; yearly schedules require `month` and `day`. Alternatively provide `anchorAt`, a local date/time such as `2028-02-29T09:00:00` without an offset, interpreted in the schedule's timezone. It supplies the recurring calendar phase in both directions; do not combine it with `time`/`dayOfWeek`/`day`/`month`. Extra interval-specific fields are rejected.
 
-Use a unique event ID for each operation and retain it until the result is known. If the response is lost, retry with exactly the same body. Keyzori returns the saved receipt without consuming units again.
+Periods are half-open: `[previous boundary, next boundary)`. At the next boundary, usage belongs to the new period. A monthly day beyond the month's end clamps to its last day, then returns to the requested day in later months; yearly February 29 clamps to February 28 outside leap years. Calendar periods are not fixed-duration rolling windows.
 
-Reusing an event ID with different units or another meter returns `EVENT_CONFLICT`. Requesting more units than remain returns `METER_EXHAUSTED`. The receipt includes `units`, `used`, and `remaining`; a retried receipt describes the original operation, not the meter's latest total.
+Optional counter-level `startsAt` is an absolute timestamp with an explicit UTC offset. Consumption is rejected before that instant and allowed at it. Omitted/null means no consumption-start restriction. It does not invalidate the licence or change the calendar phase. `schedule.anchorAt` defines recurring reset boundaries, not when spending begins. For example, a monthly January-31 anchor can recur on February's last day and return to March 31 while an independent future `startsAt` blocks consumption until the chosen activation instant.
 
-## 4. End the session
+PostgreSQL resolves local-time DST gaps using the offset immediately before the forward jump, and repeated times using the offset immediately after the backward jump. This can shift a nonexistent wall time forward and selects one occurrence of a repeated time. Calendar days may therefore last 23 or 25 hours. See [PostgreSQL's timestamp rules](https://www.postgresql.org/docs/current/datetime-invalid-input.html).
 
-```http
-POST /sessions/deactivate
-Authorization: Bearer SESSION_TOKEN
-X-Device-Id: example-installation
-Content-Type: application/json
-
-{}
-```
-
-A successful response is `{"deactivated":true}`. If the application exits without deactivating, the session slot is released when its lifetime runs out. Device and IP registrations remain.
-
-## Handle failures
-
-| Error | What the application should do |
-| --- | --- |
-| `SESSION_INVALID` | Activate again. The token expired, was terminated, or was lost from Redis. |
-| `SESSION_STALE` | Activate again. The license or access settings changed. |
-| `SESSION_BINDING` | Check the device ID and network connection, then activate again if they changed. |
-| `LICENSE_EXPIRED` or `LICENSE_BLOCKED` | Stop the licensed action and ask the owner to resolve access. |
-| `UNAVAILABLE` | Retry after the service recovers. Keep the same event ID for an uncertain usage request. |
-
-Keyzori checks the session and license on each runtime request. License edits, renewal, rotation, access changes, and terminating all sessions make earlier sessions unusable. Losing Redis session data also requires reactivation.
-
-Do not treat a connection error as a successful license check or usage charge. Keyzori rejects operations it cannot safely verify. If a failed activation temporarily holds a session slot during an outage, that reservation expires within the configured session lifetime.
-
-For other errors, see [Troubleshooting](Troubleshooting).
+Validation projects overdue counters as zero without writing resets. Consumption/administrative updates and bounded maintenance materialise resets under locks. After downtime, missed periods collapse to the current period rather than generating one write per missed interval. `nextResetAt`, `lastScheduledResetAt` and `lastResetAt` distinguish planned boundaries from the time a reset was persisted.

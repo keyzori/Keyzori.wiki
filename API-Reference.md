@@ -1,129 +1,65 @@
 # HTTP API
 
-Use `/docs` on your running server to browse every request and response field. The same definitions are available as JSON at `/openapi.json`. This page explains authentication, common formats, and route groups for the rebuild.
+Generate the OpenAPI document for the exact version being deployed. The service does not host `/docs` or `/openapi.json`.
 
-## Authentication
-
-| Request | What to send |
+| Task | Route |
 | --- | --- |
-| Core admin routes under `/admin` | `X-Admin-Key: YOUR_ADMIN_KEY` |
-| Plugin admin routes under `/plugins/<name>/admin` | The same `X-Admin-Key` header |
-| `POST /sessions` | The license key and device ID in the JSON body |
-| Heartbeat, deactivation, and usage | `Authorization: Bearer SESSION_TOKEN` and `X-Device-Id` |
+| Check eligibility | `POST /validate` |
+| Issue and enable licences | `POST /licenses`, `POST /licenses/enable` |
+| Record usage | `POST /licenses/consume` |
+| Manage groups and users | `/groups`, `/users` |
+| Manage API credentials | `/api-keys` (master only) |
+| Synchronise integrations | `/events`, `/events/stream` |
+| Configure signed deliveries | `/webhooks` |
 
-There are no admin login routes or admin accounts. Keep the admin key out of licensed applications. Public plugin routes define their own authentication; Stripe webhooks use a Stripe signature.
+See [release assets](https://github.com/keyzori/Keyzori/releases) for packaged specifications and the [first-licence example](Product-Flow) for a runnable request sequence.
 
-## Request and response formats
+## Responses and API access
 
-Send `Content-Type: application/json` for JSON bodies. Unknown body fields are rejected. Most resource IDs are UUIDs; session IDs returned by admin session listing are 64-character hashes. Dates use ISO strings, such as `2030-01-01T00:00:00Z`.
+Administrative requests use `Authorization: Bearer <API or master credential>`. JSON mutations use `Content-Type: application/json`. API resources use the spelling `/licenses` in routes and JSON fields.
 
-List routes return:
+Every JSON response has the typed contract in [Response.ts](https://github.com/keyzori/Keyzori/blob/1c67e3e4e382a66db643bbe9acc58c2fc802dd0c/src/core/http/Response.ts):
 
 ```json
 {
-  "items": [],
-  "limit": 50,
-  "offset": 0,
-  "hasMore": false
+  "ok": true,
+  "data": { "id": "..." },
+  "error": null,
+  "meta": { "requestId": "..." }
 }
 ```
 
-Use `limit` from `1` to `100` and `offset` from `0` to `1000000`. Defaults are `50` and `0`. When `hasMore` is true, add `limit` to `offset` to request the next page.
+Errors set `ok:false`, `data:null`, and `error:{code,message,retryable}`. Invalid input may add safe `details:[{path,message}]`; a repeated secret issuance may add `resourceIds`. HTTP status remains meaningful: 400 input, 401 authentication, 403 permission, 404 absent resource, 409 conflict, 410 expired event cursor, 413 body size, 415 content type, 429 rate limit, and 503 dependency/admission failure. A 401 includes `WWW-Authenticate: Bearer`; rate limits include `Retry-After` when available. Do not retry permanent errors merely because an integration normally retries.
 
-Errors handled by the API use this shape:
+Lists always return an array in `data` with `meta.page:{limit,nextCursor,hasMore}`. Default resource pages contain 50 entries, configurable up to 100. Use the returned cursor with unchanged filters, sorting and direction; pages are not snapshots. Resource cursors are bounded to 1024 characters. Read a single resource at `/licenses/:id`, `/groups/:id`, `/users/:id`, `/api-keys/:id`, `/webhooks/:id` or `/webhooks/deliveries/:id`; those collection routes reject `?id=`. Licence lists are summaries; single-licence reads return the full authorised view. Audit ID filters still return arrays. Exact top-level scalar metadata filters use `metadata.<name>` or `metadataNumber.<name>` on metadata-enabled resources.
+
+`/metrics` is a master-only Prometheus response. WebSocket frames use the protocol below, rather than the HTTP envelope. `/live` reports process liveness without probing dependencies. `/health` returns 200 when ready or 503 with a successful diagnostic envelope when dependencies are unhealthy; admission failure can instead return the normal error envelope. It includes `checkedAt` and `ageMs` for its shared probe, cached for up to roughly one second.
+
+`GET /health/diagnostics` is master-only and supplies redacted dependency causes. Use `/metrics` for publication lag, webhook backlog and stream pressure; check the observation timestamp before interpreting a zero backlog. Both operator endpoints require normal admission. A failed scrape during dependency loss does not mean the queue is empty.
+
+Run `bun run openapi` to generate `dist/server/openapi.json` from the mounted routes. It describes JSON request bodies, response envelopes, required and conditional scopes, and the signed outbound webhook. It is an offline artifact.
+
+## Permissions
+
+Only the environment master can manage `/api-keys`, `/settings`, `/metrics` and `/health/diagnostics`. The master never appears in API listings or responses. API keys have fixed name/description fields and no custom metadata. Creation returns `data.credential` once and starts disabled, with `scopes:[]`, `allGroups:false`, and no group grants. The master updates permissions later with `PATCH /api-keys`, then explicitly enables the key.
 
 ```json
 {
-  "error": {
-    "code": "UNAUTHORIZED",
-    "message": "A valid X-Admin-Key is required."
+  "ids": ["<api-key-id>"],
+  "changes": {
+    "scopes": ["licenses:read", "usage:consume"],
+    "allGroups": false,
+    "groupIds": ["<group-id>"]
   }
 }
 ```
 
-Use `error.code` to decide how to respond. Common HTTP statuses are `401` for authentication/session problems, `403` for denied access, `409` for conflicts or reached limits, `422` for invalid request format, `429` for rate limits, and `503` when the service cannot complete a request.
+Permissions are explicit actions such as `licenses:read`, `licenses:create`, `usage:consume`, `usage:adjust`, `devices:register`, `ips:register`, `events:read`, `events:subscribe`, `audits:read` and `webhooks:create`. The complete list is in [scopes.ts](https://github.com/keyzori/Keyzori/blob/1c67e3e4e382a66db643bbe9acc58c2fc802dd0c/src/core/auth/scopes.ts). Resource wildcards such as `licenses:*` expand into currently known actions when saved; future actions are not inherited automatically.
 
-## Customers and licenses
+Selected-group grants exclude ungrouped keys. `allGroups:true` includes all groups and ungrouped keys but does not grant actions. There is no individual-licence scoping. Group creation and user mutations require all-group authority because they create or affect shared resources. Deleting a group additionally requires `licenses:disable`; deleting a user additionally requires `licenses:delete`. Group-scoped user reads are limited to users linked to visible keys.
 
-Paths below are relative to the server URL. Replace `:id` with the relevant resource ID.
+Group/user writes disclose full administrative records only with the corresponding read grant; write-only responses identify the affected records. Licence issuance always discloses the new credential once, but a create grant alone does not disclose the administrative detail of the licence or its parents. Existing grants to a deleted group may be retained or removed when editing a key's grants; new grants require a live group.
 
-| Method | Path | Purpose |
-| --- | --- | --- |
-| GET / POST | `/admin/customers` | List or create customers. |
-| GET / PUT / DELETE | `/admin/customers/:id` | Read, update, or delete a customer. |
-| GET / POST | `/admin/licenses` | List or create licenses. |
-| GET / PATCH | `/admin/licenses/:id` | Read a license, or change its customer/metadata. |
-| PUT | `/admin/licenses/:id/type` | Replace the license type configuration. |
-| POST | `/admin/licenses/:id/renew` | Extend a subscription's expiry. |
-| POST | `/admin/licenses/:id/rotate` | Replace the secret key. |
-| POST | `/admin/licenses/:id/revoke` | Add a manual access block. |
-| POST | `/admin/licenses/:id/restore` | Remove the manual access block. |
+Event access also needs the corresponding resource-read permission: for example, `usage:read` for usage events, and `licenses:read` for licence/validation events. Global events and audit records are excluded from selected-group principals. API-key, settings and webhook lifecycle events are master-only; reading one's own webhook does not grant another owner's activity. Combined transfer history requires access to both historical groups, or all-group authority when ungrouped data is involved. Webhook ownership and current action/group authority are checked at administration, enqueue, claim and immediately before send. Transactions recheck current grants; an already-authorised transaction or network send cannot be recalled after revocation.
 
-Create or update a customer with `{"email":"owner@example.com","name":"Example Owner"}` and optional `metadata`. Customer updates require both email and name.
-
-Create a license with:
-
-```json
-{
-  "customerId": "00000000-0000-4000-8000-000000000001",
-  "config": { "type": "trial", "durationSeconds": 604800 },
-  "metadata": { "product": "Example App" }
-}
-```
-
-Replace the example customer ID. License creation and key rotation return the full `key` once. Save it privately.
-
-Type changes accept the config object directly, such as `{"type":"lifetime"}`. Renewal accepts `{"expiresAt":"2030-01-01T00:00:00Z"}`; the date must be in the future and later than the current expiry. Rotation and restoration accept `{}`. Revocation accepts `{}` or `{"reason":"Customer request"}`.
-
-License lists can filter by `customerId` and `type`. See [Licensing model](Licensing-Model) for the effects of type changes and access restrictions.
-
-## Access and sessions
-
-Here, `:id` is the license ID. A `:registrationId` is the ID returned by the device or IP list.
-
-| Method | Path | Purpose |
-| --- | --- | --- |
-| GET / PATCH | `/admin/access/:id` | Read access settings or change limits and allowlist switches. |
-| PUT | `/admin/access/:id/allowlists` | Replace both device and network allowlists. |
-| GET | `/admin/access/:id/devices` | List registered devices. |
-| GET | `/admin/access/:id/ips` | List registered IPs. |
-| PATCH / DELETE | `/admin/access/:id/devices/:registrationId` | Block/unblock or remove a device registration. |
-| PATCH / DELETE | `/admin/access/:id/ips/:registrationId` | Block/unblock or remove an IP registration. |
-| GET | `/admin/sessions?licenseId=LICENSE_ID` | List active sessions for a license. |
-| DELETE | `/admin/sessions/:id` | Terminate all sessions for a license. |
-| DELETE | `/admin/sessions/:id/:sessionId` | Terminate one session. |
-
-An access update accepts any of `maxDevices`, `maxIps`, `maxSessions`, `deviceAllowlistEnabled`, and `ipAllowlistEnabled`. Replace allowlists with `{"devices":["example-installation"],"networks":["203.0.113.0/24"]}`.
-
-Registration PATCH requests accept `{"blocked":true}` or `{"blocked":false}`. Removing a registration frees its slot; it does not prevent it from registering again.
-
-## Meters, usage, and activity
-
-| Method | Path | Purpose |
-| --- | --- | --- |
-| GET | `/admin/meters?licenseId=LICENSE_ID` | List a license's meters. |
-| POST | `/admin/meters` | Create a meter with `licenseId`, `name`, and `limit`. |
-| GET / PATCH | `/admin/meters/:id` | Read a meter or change its total limit with `{"limit":1000}`. |
-| GET | `/admin/usage?licenseId=LICENSE_ID` | List saved usage receipts; optionally filter by `meterId`. |
-| GET | `/admin/activity` | List activity records. |
-| GET | `/admin/activity/statistics` | Count retained activity by action, with optional filters. |
-| POST | `/admin/activity/prune` | Delete activity older than the retention setting; send `{}`. |
-
-Activity filters are `licenseId`, `customerId`, `action`, `source`, `from`, and `to`. Date filters use ISO timestamps. Statistics returns `items` and `retentionDays`, rather than the standard list-page shape.
-
-## Application runtime
-
-| Method | Path | JSON body |
-| --- | --- | --- |
-| POST | `/sessions` | `{"key":"LIC_KEY","deviceId":"example-installation"}` |
-| POST | `/sessions/heartbeat` | `{}` |
-| POST | `/sessions/deactivate` | `{}` |
-| POST | `/usage` | `{"meter":"exports","units":1,"eventId":"export-123"}` |
-
-The last three require the session headers described above. See [Runtime flow](Runtime-Flow) for response examples, retries, and session expiry.
-
-## Health and plugins
-
-`GET /health` returns `{"status":"ok"}` while the server responds. `GET /ready` checks PostgreSQL and Redis and returns `{"status":"ready"}` on success. Both are public.
-
-Enabled plugins add routes under `/plugins/<name>`. See [Plugins](Plugins) for the Stripe routes.
+`licenses:read` explicitly authorises the composite administrative licence detail, including counter state and registered hardware/IP identifiers; it does not require separate `usage:read`, `devices:read` or `ips:read` grants. Historical usage lookup and usage events use `usage:read`. Registration permissions authorise their specific writes. Editing counter definitions through `PATCH /licenses` additionally requires `usage:adjust` as well as `licenses:update` and the applicable group authority.

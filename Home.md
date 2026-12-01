@@ -1,28 +1,13 @@
 # Keyzori
 
-Keyzori is a self-hosted license server. You use its API or command-line tool to create licenses, set access limits, and track usage. Your application checks with Keyzori before allowing licensed features.
+Keyzori is a self-hosted licence-key API for developers. Issue credentials, check whether they are valid, and track exact usage. Your application decides what a valid key unlocks. Groups organise keys; they are not feature entitlements.
 
-The current release uses new API routes, settings, and database tables. Use a fresh PostgreSQL database; an older Keyzori database cannot be upgraded with these migrations. The Node.js TypeScript SDK uses this current API.
+**These docs cover v3.0.0-beta.2.** V3 is beta and its routes and database format are incompatible with earlier releases. If releases does not list this beta, follow the source build in [Deployment](Deployment). Use a fresh PostgreSQL database for a new v3 installation. See [releases](https://github.com/keyzori/Keyzori/releases) for published versions and the [matching source guide](https://github.com/keyzori/Keyzori/blob/1c67e3e4e382a66db643bbe9acc58c2fc802dd0c/src/README.md) for the contract behind this wiki.
 
 ## Start here
 
-1. [Deploy Keyzori](Deployment) with Docker or Bun.
-2. [Create your first license](Product-Flow).
-3. [Connect your application](Runtime-Flow).
+1. [Deploy the server](Deployment).
+2. [Issue and validate a first licence](Product-Flow).
+3. [Use a scoped API key and record usage](Runtime-Flow).
 
-## Guides
-
-| Guide | Use it to… |
-| --- | --- |
-| [Configuration](Configuration) | Choose server settings and understand their defaults. |
-| [Licensing model](Licensing-Model) | Pick a license type and set limits. |
-| [HTTP API](API-Reference) | Make requests directly to Keyzori. |
-| [TypeScript SDK](SDK-Reference) | Integrate Node applications using ESM or CommonJS. |
-| [SDK device identity](SDK-Device-Identity) | Retain installation identity across hosts, containers, and VMs. |
-| [Admin CLI](CLI-Reference) | Manage customers and licenses from a terminal. |
-| [Plugins](Plugins) | Connect Stripe or add your own plugin. |
-| [Operations](Operations) | Monitor the server, manage keys, and back up data. |
-| [Troubleshooting](Troubleshooting) | Resolve common setup and runtime errors. |
-| [Architecture](Architecture) | Understand the code before changing it. |
-
-For exact request and response fields, open `/docs` on your running server. For example, a local server uses `http://localhost:3000/docs`.
+Keep administrative credentials on a trusted backend, never in a shipped client. Existing references to the old session-based SDK are [archived](SDK-Reference).

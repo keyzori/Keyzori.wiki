@@ -1,1 +1,1 @@
-[Home](Home) · [Setup](Deployment) · [First license](Product-Flow) · [HTTP API](API-Reference) · [Troubleshooting](Troubleshooting)
+[Home](Home) | [Deployment](Deployment) | [First licence](Product-Flow) | [HTTP API](API-Reference) | [Troubleshooting](Troubleshooting)

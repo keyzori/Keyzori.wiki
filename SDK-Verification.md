@@ -1,5 +1,7 @@
 # Local verification
 
+> **Archived: session-based SDK.** This page describes an older wire protocol, not Keyzori v3. Do not use these examples against v3. See [HTTP API](API-Reference) and [Runtime flow](Runtime-Flow).
+
 Local checks recorded on 13 September 2026, before the changes were committed and pushed. These results do not assert that npm packages have been published.
 
 | Check | Result |

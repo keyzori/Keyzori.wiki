@@ -1,5 +1,7 @@
 # Device identity research
 
+> **Archived: session-based SDK.** This page describes an older wire protocol, not Keyzori v3. Do not use these examples against v3. See [HTTP API](API-Reference) and [Runtime flow](Runtime-Flow).
+
 The previous SDK hashed MAC addresses, CPU count, architecture, or hostname. These values are client-controlled, can change during container replacement, and are not proof of possession of a physical device. Hashing them does not make them authentic.
 
 ## Portable installation identity

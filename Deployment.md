@@ -1,97 +1,41 @@
 # Deployment
 
-Choose Docker Compose for a complete local stack, or run Bun against your own PostgreSQL and Redis services.
+Build the checked-out source with Compose or run Bun directly with PostgreSQL and Redis. For a published v3 image, Compose can also pull that exact version. V3 needs its own database. Take a backup before updating an existing v3 installation.
 
-The rebuild needs a **fresh PostgreSQL database** on first setup. It refuses an older Keyzori database without deleting it. Later updates to this rebuild use the normal migration steps below.
+## Run
 
-## Docker Compose
+Use the exact [Bun pin](https://github.com/keyzori/Keyzori/blob/1c67e3e4e382a66db643bbe9acc58c2fc802dd0c/CONTRIBUTING.md), PostgreSQL 17+ and Redis. From the repository root, run `bun install --frozen-lockfile`, copy [`.env.example`](https://github.com/keyzori/Keyzori/blob/1c67e3e4e382a66db643bbe9acc58c2fc802dd0c/.env.example) to `.env`, and generate `KZ_MASTER_KEY` with `bun run master-key`.
 
-From the repository root, copy the example settings:
+For Compose, set `KZ_MASTER_KEY`, `KZ_POSTGRES_PASSWORD`, `KZ_SERVER_DATABASE_PASSWORD`, and `KZ_MIGRATION_DATABASE_PASSWORD`. Use independent random 32-byte values encoded as 64 hexadecimal characters for each database password; Compose inserts them into connection URLs.
 
-```powershell
-Copy-Item .env.example .env
+Once a V3 image is published for the version you want, set `KZ_IMAGE` to its registry digest or `KZ_VERSION` to its published tag:
+
+```sh
+docker compose up --pull always -d
 ```
 
-Edit `.env` and replace these placeholders:
+For a source checkout, including an unreleased beta, build locally:
 
-| Setting | What to enter |
-| --- | --- |
-| `KEYZORI_ADMIN_KEY` | A random secret of at least 32 characters. |
-| `KEYZORI_POSTGRES_PASSWORD` | A random URL-safe password; hexadecimal characters work. |
-
-Start the stack:
-
-```powershell
-docker compose up --build -d
-docker compose ps -a
-docker compose logs server
+```sh
+docker compose -f compose.yml -f compose.build.yml build migrate
+docker compose -f compose.yml -f compose.build.yml up --no-build -d
 ```
 
-Compose starts PostgreSQL 18, Redis 8, and Keyzori. The server container applies pending core and enabled-plugin migrations before starting workers or accepting requests. Migration failures prevent startup.
+The `migrate` job applies SQL using `keyzori_migrator` before the `server` starts as `keyzori_server`. The runtime role cannot change schema or migration history, or update/delete audit and accepted-usage history. PostgreSQL uses a named persistent volume. Only `127.0.0.1:6284` is published; database and Redis ports stay inside the Compose network. The source container runs as UID 65532 with a read-only root filesystem.
 
-Open `http://localhost:3000/docs` for the API reference. To view admin commands:
+For an externally managed database, provision separate migrator/runtime roles using [the role setup](https://github.com/keyzori/Keyzori/blob/1c67e3e4e382a66db643bbe9acc58c2fc802dd0c/deploy/postgres/01-roles.sh) as the privilege contract. For production source execution, supply the environments separately through your process supervisor or secret store:
 
-```powershell
-docker compose exec server bun src/main.ts admin --help
+```sh
+# Migration job: KZ_MIGRATION_DATABASE_URL for this database.
+bun --no-env-file src/main.ts migrate
+
+# Server: KZ_DATABASE_URL (restricted role), KZ_REDIS_URL, KZ_MASTER_KEY
+# and applicable runtime settings. Do not give it migrator or bootstrap secrets.
+bun --no-env-file src/main.ts serve
 ```
 
-PostgreSQL and Redis stay inside the Compose network. Their data is stored in named volumes. Compose supplies the internal connection URLs, so the localhost URLs in `.env` are not used by these containers.
+The migration command needs only database configuration. `KZ_MIGRATION_DATABASE_URL` selects its credential; for `migrate` only, `KZ_DATABASE_URL` is a fallback. `prepare-restore` requires the explicit migrator URL and checks authority before writing. Serving verifies history, effective runtime privileges and the publication checkpoint. It refuses incompatible state without migrating, resetting or repairing it. `bun run dev` runs source with automatic restarts.
 
-The API binds to `127.0.0.1:3000` on the host by default. Change `KEYZORI_BIND_ADDRESS` or `KEYZORI_PORT` if needed. The port inside the container stays `3000`.
+`keyzori_server` is the canonical runtime privilege role. An external deployment can make it a `NOLOGIN` grantee and let its separately named runtime login inherit those privileges. The login used for serving must not own the schema or be able to assume a role that can rewrite the audit, usage ledger or migration journal. Restore database ownership and grants along with the data.
 
-## Run with Bun
-
-Install Bun 1.3.14 or newer and start your PostgreSQL and Redis services. Then:
-
-```powershell
-Copy-Item .env.example .env
-```
-
-Edit `KEYZORI_DATABASE_URL`, `KEYZORI_REDIS_URL`, and `KEYZORI_ADMIN_KEY` in `.env`. The database must already exist, and its user must be able to create tables and schemas.
-
-```powershell
-bun run setup
-bun run start
-```
-
-`setup` installs the locked server and plugin dependencies. `start` applies pending core and enabled-plugin migrations before accepting requests. The optional `bun run db:migrate` command applies migrations and exits without starting the server. For development, use `bun run dev` to restart when source files change.
-
-Bun runs the TypeScript source directly. There is no binary to compile or `dist` directory to deploy.
-
-## Updates and plugin changes
-
-Back up PostgreSQL before an update. Use code or an image built for this rebuild, and keep the same settings for migration and server startup.
-
-For Compose builds, after updating the source or adding a plugin:
-
-```powershell
-docker compose build
-docker compose up -d
-```
-
-For Bun:
-
-```powershell
-bun run setup
-# Restart your running server to apply migrations.
-bun run start
-```
-
-When using a prebuilt image, set `KEYZORI_IMAGE` to the exact image tag or digest you intend to deploy. Confirm it contains the rebuild and your plugins; an older release is not compatible.
-
-```powershell
-docker compose pull server
-docker compose up --no-build -d
-```
-
-Repeated migration runs apply only pending changes. If migration fails, inspect its logs and fix the cause before retrying. Do not edit applied migration files or delete data to force startup.
-
-## HTTPS and network access
-
-Put an HTTPS reverse proxy in front of a public server. Configure `KEYZORI_TRUSTED_PROXIES` with only the proxy addresses or network ranges that actually connect to Keyzori. This lets the server identify the application's IP correctly. See [Configuration](Configuration).
-
-Keep PostgreSQL and Redis private. Use `/health` to check whether the server responds and `/ready` to check its database connections. Compose uses `/ready` for its container healthcheck.
-
-The image runs as a non-root user, and Compose gives it a read-only filesystem. On shutdown, Keyzori stops serving requests, waits for cleanup, and closes its database connections.
-
-See [Operations](Operations) for backups and [Troubleshooting](Troubleshooting) for startup errors.
+See [Configuration](Configuration) before exposing the API and [Operations](Operations) for recovery.

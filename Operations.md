@@ -1,73 +1,29 @@
 # Operations
 
-## Check server health
+Monitor readiness separately from liveness. Back up PostgreSQL, restore its role grants, and keep the webhook encryption key with the matching database backup. Review [Configuration](Configuration) before exposing operator endpoints.
 
-| Endpoint | A successful response means… |
-| --- | --- |
-| `GET /health` | The HTTP server responds. |
-| `GET /ready` | The server is ready and can reach PostgreSQL and Redis. |
+## Audit history
 
-Use `/ready` for service monitoring. A working `/health` alone does not show that database access works.
+`GET /audits` requires `audits:read` and applies current group restrictions. Records contain actor, action, target, request ID, reason, timestamp and meaningful changed fields. Audit history is separate from integration events and JSON operational logs. Failed-validation evidence is rate-gated rather than a promise to retain every rejected request. Secret values and hashes are excluded from audit changes.
 
-For Compose:
+Audit records and accepted-usage operations are retained indefinitely, including after associated entities are deleted; their stable identity and historical authority context survive deletion. The runtime role cannot update or delete that evidence. Webhook lifecycle audit views show the destination origin rather than its callback path or query. The operational endpoint configuration still contains the full URL. Event retention is indefinite unless `KZ_EVENT_RETENTION_DAYS` is configured; maintenance prunes only a contiguous published prefix already passed by every enabled webhook. Webhook history defaults to 30 days **from the terminal transition** through `webhookHistoryDays`; null disables that pruning. Pending deliveries are not pruned. Administrative receipts expire independently and never replace accepted-operation deduplication.
 
-```powershell
-docker compose ps -a
-docker compose logs --tail 100 server
+## Operations and verification
+
+Terminate remote traffic with HTTPS. Keep master/API credentials on trusted backends. Use separate database roles, back up persistent data and webhook encryption material, and monitor database growth, failed deliveries, expired cursors and dependency health. Do not remove persistent volumes as a recovery shortcut.
+
+After restoring PostgreSQL from backup, keep all server replicas stopped and restore the matching webhook encryption material and database role grants. In a separate operator environment, set `KZ_MIGRATION_DATABASE_URL` explicitly to the restored database and prepare it before starting a replica:
+
+```sh
+bun --no-env-file src/main.ts prepare-restore --confirm-restored-database
 ```
 
-Remove private values before sharing logs. See [Troubleshooting](Troubleshooting) for common errors.
+The offline command verifies exact schema history, atomically changes the event epoch, disables webhook endpoints, cancels unfinished delivery/attempt state with unknown-outcome evidence, and records an audit entry. It does not run during ordinary startup. After starting the service, re-synchronize clients through `/events/watermark`, review current endpoint authority and receiver deduplication, and deliberately enable/recover/replay the appropriate webhook work. Enabling an endpoint does not automatically replay the interval while it was disabled. Restoring an old backup cannot undo side effects already processed by receivers.
 
-## Activity history
+Admission caps apply before expensive authenticated work. HTTP bodies are limited to 1 MiB, URLs to 8192 characters, and aggregate header text to 16384 characters. Validation defaults to 120 requests per resolved client IP per minute; administration defaults to 300 per principal/client-IP pair per minute, configurable in settings. The pre-authentication peer cap remains independent and is shared by clients behind the same immediate proxy. Bound batch sizes and timeouts protect service capacity; they do not establish a throughput promise.
 
-Activity records describe actions such as license creation, heartbeat, and usage. They contain resource IDs and event names instead of full request bodies.
+Shutdown stops admission and new work, closes streams with a reconnect signal, cancels in-flight webhook transport and allows up to 25 seconds for active work to drain, with 29 seconds total including final cleanup. On a handled shutdown signal the process exits `0` for a clean drain, `2` for forced termination at the deadline, and `1` for failure. A cancelled send has an unknown receiver outcome; it remains retryable within its existing delivery budget. Endpoint-local failures back off separately from shared dependency failures.
 
-Records are kept for 30 days by default. Change `KEYZORI_ACTIVITY_RETENTION_DAYS` to choose another period. Cleanup runs at startup and daily. Statistics cover only the records still retained.
+Use `bun doctor`, `bun check --types`, native `bun lint`, native `bun fmt <paths>` and focused `bun run test <paths>`. `bun run format:check` checks formatting without writing; lint fixes are a separate `bun lint --fix <paths>` operation. Configure both native tools in `bunfig.toml`, with indentation supplied by `.editorconfig`. `bun check` includes lint and formatting checks and needs Docker; `bun run db:check` compares fresh generated SQL with committed migrations in isolated databases. Runtime checks are `bun run smoke:source`, `bun run smoke:container` and `bun run smoke:compose`. Follow active approval/validation limits. These commands describe coverage to run, not an assertion that the current checkout passed.
 
-```powershell
-bun run cli -- activity list --limit 20
-bun run cli -- activity statistics
-bun run cli -- activity prune
-```
-
-The last command immediately deletes records older than the configured retention period. It does not clear recent activity.
-
-## Backups and recovery
-
-Back up the complete PostgreSQL database, including the `keyzori_migrations` schema and all plugin tables. Keep backups encrypted and test restoring them into a separate database before relying on them.
-
-Keep the matching application version and migration files with your recovery plan. Keyzori checks applied migration names and contents at startup; missing or edited files prevent startup.
-
-Redis holds sessions and rate counters. Losing its state requires clients to activate again, but does not remove licenses, registrations, meters, or usage receipts from PostgreSQL.
-
-After a PostgreSQL restore, discard old Keyzori session state in its dedicated Redis instance before resuming service. This avoids using sessions created against a different database state. Check `/ready`, confirm license and meter records, and test an activation.
-
-Compose uses named volumes for both databases. Removing containers does not remove those volumes. Do not use `docker compose down -v` during a normal upgrade: it deletes them.
-
-## Key rotation and access changes
-
-Rotate a license key with `licenses rotate <id>` in the CLI. Save the returned key and provide it privately to the application owner. The old key stops working, and existing sessions must activate again.
-
-To replace the admin key, set a new `KEYZORI_ADMIN_KEY`, restart the server, and update admin clients. Only one admin key is accepted at a time.
-
-License and access edits make earlier sessions unusable. This also applies when Redis cleanup is unavailable, because requests check the current license revision in PostgreSQL.
-
-## Stripe processing
-
-When Stripe is enabled, inspect queued events with:
-
-```powershell
-bun run cli -- stripe events
-```
-
-Use `stripe sync <licenseId>` to refresh a linked subscription. Use `stripe retry <eventId>` for an eligible failed event; the ID is Keyzori's event UUID from the listing, not Stripe's `evt_...` identifier.
-
-Verified events are saved before Keyzori acknowledges them. Failed processing retries with increasing delays, up to 2,048 seconds (about 34 minutes). A worker's claim expires after 30 seconds so unfinished work can be picked up again.
-
-Disabling Stripe leaves its stored restrictions in place. Unlink a subscription while the plugin is enabled if you intend to remove its billing block. Neither billing recovery nor unlinking removes a manual block.
-
-## Updates and checks
-
-Follow [Deployment](Deployment) for the migration and restart order. Never change applied migration SQL or its saved hashes to bypass a startup error.
-
-Local tests use temporary services and a simulated Stripe provider. They do not verify your production backups, firewall, proxy settings, or real Stripe webhook delivery; check those in your own deployment.
+The [CI workflow](https://github.com/keyzori/Keyzori/blob/1c67e3e4e382a66db643bbe9acc58c2fc802dd0c/.github/workflows/server.yml) targets Linux AMD64/ARM64. The pinned Windows Bun runtime forcibly terminates a child sent `SIGTERM`, so Windows source smoke verifies bounded termination rather than graceful signal handling. Linux source/container smoke requires WebSocket restart notification and a clean drain. Other operating-system runtime behavior is not established by type checks. `v3` pushes run checks only. [Release policy](https://github.com/keyzori/Keyzori/blob/1c67e3e4e382a66db643bbe9acc58c2fc802dd0c/.github/RELEASE_POLICY.md) uses versioned source/container releases without automatic latest promotion.
