@@ -2,6 +2,11 @@
 
 > **Archived: session-based SDK.** This page describes an older wire protocol, not Keyzori v3. Do not use these examples against v3. See [HTTP API](API-Reference) and [Runtime flow](Runtime-Flow).
 
+[Legacy SDK reference](SDK-Reference) | [Device identity](SDK-Device-Identity) | [Verification notes](SDK-Verification)
+
+<details>
+<summary>Show the archived guide</summary>
+
 A Node.js client for Keyzori licensing. Published packages contain compiled JavaScript and TypeScript declarations for both ESM and CommonJS. Bun is not required by applications using the SDK.
 
 Supports Node.js 18.18+ and TypeScript 5+. CI checks the current Node LTS lines, 22 and 24, on Linux, Windows, and macOS. This SDK targets the current `/sessions` and `/usage` API; the old `/v1/*` protocol is not supported.
@@ -135,3 +140,5 @@ When updating shared types, rebuild them, update the SDK dependency version and 
 ## Releases
 
 Release Please runs after successful CI and CodeQL for the same main commit. Merge its release PR to create the tag and npm publication. Configure `RELEASE_TOKEN` and `NPM_TOKEN`. Publish `@keyzori/types@0.1.0` before the SDK's first release. Release workflows publish the verified `.artifacts` archive, never the development manifest.
+
+</details>

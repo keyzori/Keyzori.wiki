@@ -1,8 +1,8 @@
-**Start**
+**Start here**
 
 - [Home](Home)
-- [Deployment](Deployment)
-- [Configuration](Configuration)
+- [Deploy](Deployment)
+- [Configure](Configuration)
 - [First licence](Product-Flow)
 
 **Integrate**
@@ -12,11 +12,14 @@
 - [Runtime flow](Runtime-Flow)
 - [Events and webhooks](Events-and-Webhooks)
 
-**Operate and develop**
+**Run the server**
 
 - [Server commands](CLI-Reference)
 - [Operations](Operations)
 - [Troubleshooting](Troubleshooting)
+
+**Reference**
+
 - [Architecture](Architecture)
 - [Route modules](Plugins)
 - [Archived SDK](SDK-Reference)

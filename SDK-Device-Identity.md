@@ -2,6 +2,11 @@
 
 > **Archived: session-based SDK.** This page describes an older wire protocol, not Keyzori v3. Do not use these examples against v3. See [HTTP API](API-Reference) and [Runtime flow](Runtime-Flow).
 
+[Legacy SDK reference](SDK-Reference) | [Device identity](SDK-Device-Identity) | [Verification notes](SDK-Verification)
+
+<details>
+<summary>Show the archived guide</summary>
+
 The previous SDK hashed MAC addresses, CPU count, architecture, or hostname. These values are client-controlled, can change during container replacement, and are not proof of possession of a physical device. Hashing them does not make them authentic.
 
 ## Portable installation identity
@@ -29,3 +34,5 @@ This requires platform-specific integration, a trust policy, enrollment and reco
 [AWS instance identity documents](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/verify-iid.html) provide signed instance claims. Signature verification establishes the origin of those claims; a copied static document is not a fresh proof that the caller is currently executing on that instance.
 
 The SDK now implements a persisted random installation identity with atomic creation and strict file validation. No attestation or anti-cloning guarantee has been added.
+
+</details>

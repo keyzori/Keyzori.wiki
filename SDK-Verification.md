@@ -2,6 +2,11 @@
 
 > **Archived: session-based SDK.** This page describes an older wire protocol, not Keyzori v3. Do not use these examples against v3. See [HTTP API](API-Reference) and [Runtime flow](Runtime-Flow).
 
+[Legacy SDK reference](SDK-Reference) | [Device identity](SDK-Device-Identity) | [Verification notes](SDK-Verification)
+
+<details>
+<summary>Show the archived guide</summary>
+
 Local checks recorded on 13 September 2026, before the changes were committed and pushed. These results do not assert that npm packages have been published.
 
 | Check | Result |
@@ -31,3 +36,5 @@ The public repositories are `keyzori/types` and `keyzori/typescript-sdk`. CI pin
 Release Please gates on successful CI and CodeQL for the same current main commit. Publication checks out the release commit, verifies and packs it, publishes that archive, and compares its integrity with npm. The local SDK override is removed from the release package, which depends on the exact npm types version.
 
 Keep the pinned types commit, SDK dependency version, and server compatibility commit synchronized. Build and register the sibling types package with `bun link` before a frozen SDK install. No GitHub workflow execution, CodeQL result, npm access, or publication is claimed by this local report.
+
+</details>
